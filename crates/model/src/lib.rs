@@ -43,6 +43,13 @@ pub fn artwork_url(value: &str) -> bool {
         && value.len() <= 2048
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AccountProfile {
+    pub name: String,
+    pub handle: String,
+    pub avatar: String,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PlaybackSnapshot {
     pub track: Track,

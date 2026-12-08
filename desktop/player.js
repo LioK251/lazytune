@@ -182,6 +182,15 @@
     }
     return await network.fetch(endpoint,body);
   }
+  async function accountProfile() {
+    if (!window.ytcfg?.get?.('LOGGED_IN')) return null;
+    const network = await ready(() => app()?.networkManager, 'YouTube Music did not become ready. Try again.');
+    const response = await network.fetch('/account/account_menu', {});
+    const header = response?.actions?.map(action => action.openPopupAction?.popup?.multiPageMenuRenderer?.header?.activeAccountHeaderRenderer).find(Boolean);
+    if (!header) return null;
+    const text = value => str(value?.simpleText ?? value?.runs?.map(run => run.text).join(''));
+    return { name: text(header.accountName), handle: text(header.channelHandle), avatar: image(header.accountPhoto) };
+  }
   async function restore(value){
     if(!value||!/^[\w-]{11}$/.test(value.track_id)||!Number.isFinite(value.position)||value.position<0||value.position>604800||typeof value.playing!=='boolean')throw Error('Invalid playback restore');
     stopIntent();endedId='';if(!value.playing)api()?.pauseVideo?.();
@@ -207,7 +216,7 @@
     };
   }
   window.__lazytune = {
-    async request(id,kind,value) {try {const result=kind==='restore'?await restore(value):kind==='catalog'?await catalog(value):await command(value);invoke('reply',{id,result:result??null});}catch(e){invoke('reply',{id,error:str(e.message)});}},
+    async request(id,kind,value) {try {const result=await (kind==='restore'?restore(value):kind==='catalog'?catalog(value):kind==='profile'?accountProfile():command(value));invoke('reply',{id,result:result??null});}catch(e){invoke('reply',{id,error:str(e.message)});}},
     configure(value) {const wasVideo=config.auto_video;config={...config,...value};if(typeof value.volume==='number'&&Number.isFinite(value.volume)&&value.volume>=0&&value.volume<=1)pendingVolume=value.volume;if(wasVideo!==config.auto_video)videoRequested='';attach();},
     mode(value) {mode=value;if(value==='login')stopIntent();if(value==='audio')videoRequested='';document.documentElement.dataset.lazytuneMode=value;attach();},
     report,diagnostics:()=>diagnostics.slice()

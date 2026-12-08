@@ -339,6 +339,25 @@ pub async fn catalog(
     Ok(parse_catalog(&value))
 }
 #[tauri::command]
+pub async fn account_profile(
+    window: Webview,
+    app: AppHandle,
+) -> Result<Option<AccountProfile>, String> {
+    local(&window)?;
+    let value = request(&app, "profile", Value::Null).await?;
+    let mut profile: Option<AccountProfile> =
+        serde_json::from_value(value).map_err(|_| "Invalid YouTube Music profile")?;
+    if let Some(profile) = &mut profile {
+        profile.name = profile.name.trim().chars().take(200).collect();
+        profile.handle = profile.handle.trim().chars().take(200).collect();
+        if !artwork_url(&profile.avatar) {
+            profile.avatar.clear();
+        }
+    }
+    Ok(profile)
+}
+
+#[tauri::command]
 pub async fn player_command(
     window: Webview,
     app: AppHandle,

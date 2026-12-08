@@ -28,6 +28,7 @@ fn main() {
             app::bootstrap,
             app::window_action,
             app::catalog,
+            app::account_profile,
             app::player_command,
             app::player_report,
             app::save_settings,

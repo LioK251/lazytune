@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo:rerun-if-changed=icons/icon.ico");
     for name in [
         "LAZYTUNE_DISCORD_ID",
         "LAZYTUNE_LASTFM_KEY",
@@ -11,6 +12,7 @@ fn main() {
             "bootstrap",
             "window_action",
             "catalog",
+            "account_profile",
             "player_command",
             "player_report",
             "save_settings",

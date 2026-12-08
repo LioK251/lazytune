@@ -57,7 +57,7 @@ Each appearance effect and integration can be turned off independently. **Automa
 
 Artist pages include Follow/Following controls. Volume is saved automatically and restored at startup. Seek commands are bound to the current track and are unavailable during track loading.
 
-The app checks for a newer stable GitHub release once per launch and notifies once per release version. **View release** opens the download page; installation is manual. Older versions without this checker need a manual upgrade to 0.1.2 first.
+The app checks for a newer stable GitHub release once per launch and notifies once per release version. **View release** opens the download page. Installation is manual. Versions earlier than 0.1.2 require a manual download to upgrade.
 
 `.lazytune-theme` files are strict JSON; see [the schema](themes/schema.json). Imports are previewed before applying. Unknown fields, scripts, CSS, HTML, SVG, URLs, file paths, and integration settings are rejected. A theme can embed one static PNG/JPEG. Limits: 16 MiB per theme, 10 MiB per image, 4096 × 4096 pixels, and 96 MiB decoder allocation. Images are decoded and re-encoded before display. Settings and themes are written atomically.
 
@@ -95,6 +95,6 @@ YouTube Music's internal page APIs can change. Ad filtering is best effort, and 
 
 ## Icon and license
 
-Use [the transparent 1024 px PNG](desktop/icons/lazytune-1024.png) for the Discord application profile. The SVG, Windows ICO, and macOS ICNS are in the same directory. Regenerate them with `python scripts/icons.py` (requires Pillow).
+Use [the 1024 px PNG](desktop/icons/lazytune-1024.png) for the Discord application profile. To regenerate the Windows ICO, macOS ICNS, and Linux PNG from that master image, run `python scripts/icons.py` with Pillow installed.
 
 MIT. See [third-party notices](THIRD_PARTY_NOTICES.md).

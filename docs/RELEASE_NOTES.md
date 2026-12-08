@@ -1,20 +1,15 @@
-Fixes playback startup that required toggling video, unexpected stops, missing search results, and macOS account sign-in.
+LazyTune 0.1.3 refines the desktop layout and improves browsing, account details, and lyrics.
 
-- Play starts a selected track without toggling video. Early navigation waits for the player to be ready.
-- Play/Pause follows the media's actual state, and the first Play primes a buffering source once.
-- Unexpected stops get bounded recovery, including in the background. Pause, Stop, and ended tracks are respected.
-- Temporary metadata updates no longer change the playback state or mix song timelines.
-- Search includes YouTube Music's top-result cards, including the exact result for `цветы темный принц`.
-- macOS Google sign-in uses a separate view inside the app and preserves the existing account profile.
-- Now Playing artwork is smaller and responds to window height, keeping the title, artist, and lyrics visible.
-- Lyrics start closer to their source label while retaining smooth automatic scrolling.
-- Search headings follow the submitted query, and previous results clear when a new search starts.
-- An update notice appears once per newer stable release. It opens the release page; updates are installed manually.
-- Loading text has been removed; errors and retry actions remain.
+- Centered search, a glass title bar that picks up artwork colors, and more consistent spacing across the sidebar, player, and pages.
+- Scroll over the volume slider to adjust volume in 5% steps.
+- Load More keeps the items you already loaded and filters out duplicates.
+- The account page shows your YouTube Music profile name and photo when available.
+- Untimed lyrics have more readable line spacing and preserve verse breaks.
+- A new matte monochrome app icon stays clearer at taskbar sizes.
 
 ### Installation
 
-Choose the file for your operating system. `arm64` is Apple Silicon; `x64` is Intel/AMD.
+Choose the file for your operating system. `arm64` is for Apple Silicon. `x64` is for Intel and AMD processors.
 
 - **Windows 10/11 (x64):** run the EXE. Microsoft Edge WebView2 Runtime is required.
 - **macOS 14+ (Apple Silicon or Intel):** open the DMG and drag lazytune to Applications. These bundles are ad-hoc signed, not Apple notarized. macOS may block the first launch; use Privacy & Security → Open Anyway only after verifying the download and checksum.
@@ -22,6 +17,12 @@ Choose the file for your operating system. `arm64` is Apple Silicon; `x64` is In
 
 SHA-256 checksums are supplied per platform. Windows executables are not Authenticode signed and may trigger SmartScreen warnings. macOS notarization and Windows signing are pending.
 
-Install 0.1.2 manually if you use an earlier version; older versions do not contain the update checker. Settings, volume, themes, and account sessions are preserved.
+If you use a version earlier than 0.1.2, download this update manually. Starting with 0.1.2, LazyTune shows a one-time notice per stable release with a link to the download. Settings, volume, themes, and account sessions are preserved.
 
 YouTube Music availability, account restrictions, and subscription rules still apply. lazytune is an independent client and is not affiliated with Google or YouTube.
+
+### Verification and known limitations
+
+The Windows executable was checked for startup, and automated tests cover the desktop layout, account display, lyrics, and playback controls.
+
+Live sign-in, extended playback, media keys, suspend/resume, and scrobbling were outside this release's runtime checks.

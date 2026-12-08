@@ -117,6 +117,90 @@ test('rapid volume input coalesces and a failure restores the reported value', a
   assert.match(await page.getByRole('status').innerText(), /Player unavailable/);
 });
 
+test('scrolling the volume slider adjusts and clamps the latest volume in a narrow window', async t => {
+  const page = await app(t);
+  await page.setViewportSize({ width: 640, height: 480 });
+  const volume = page.getByRole('slider', { name: 'Volume', exact: true });
+  await page.evaluate(() => qa.emit({ volume: .92 }));
+  await volume.hover();
+  await page.mouse.wheel(0, -100);
+  await page.waitForFunction(() => qa.pending[0]?.value === .97);
+  await page.mouse.wheel(0, -100);
+  await page.waitForFunction(() => document.querySelector('.volume').value === '1');
+  assert.equal(await volume.getAttribute('aria-valuetext'), '100%');
+  await page.evaluate(() => qa.finish());
+  assert.deepEqual(await page.evaluate(() => qa.pending.map(p => p.value)), [1]);
+  await page.evaluate(() => { qa.finish(); qa.emit({ volume: 1 }); });
+  await page.evaluate(() => qa.emit({ volume: .03 }));
+  await page.mouse.wheel(0, 100);
+  await page.waitForFunction(() => qa.pending[0]?.value === 0);
+  assert.equal(await value(page, 'Volume'), 0);
+  await page.evaluate(() => { qa.finish(); qa.emit({ volume: 0 }); });
+  await page.getByRole('slider', { name: 'Seek', exact: true }).hover();
+  await page.mouse.wheel(0, -100);
+  assert.equal(await value(page, 'Seek'), 100);
+  assert.equal(await page.evaluate(() => qa.commands.filter(c => c.command === 'player_command').length), 3);
+});
+
+test('search stays centered between aligned desktop controls', async t => {
+  const page = await app(t);
+  for (const width of [1280, 640]) {
+    await page.setViewportSize({ width, height: 480 });
+    const search = await page.locator('.topbar .search').boundingBox();
+    const back = await page.getByRole('button', { name: 'Go back', exact: true }).boundingBox();
+    const minimize = await page.getByRole('button', { name: 'Minimize window' }).boundingBox();
+    const close = await page.getByRole('button', { name: 'Close window', exact: true }).boundingBox();
+    assert.ok(Math.abs(search.x + search.width / 2 - width / 2) < 1);
+    assert.ok(back.x + back.width <= search.x && search.x + search.width <= minimize.x);
+    assert.equal(search.y + search.height / 2, back.y + back.height / 2);
+    assert.equal(search.y + search.height / 2, minimize.y + minimize.height / 2);
+    assert.equal(minimize.width, 40);
+    assert.equal(minimize.height, 40);
+    assert.equal(width - close.x - close.width, 8);
+  }
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  const settings = await page.getByRole('button', { name: 'Settings', exact: true }).boundingBox();
+  const transport = await page.locator('.transport').boundingBox();
+  assert.ok(settings.y + settings.height <= transport.y);
+  await page.getByRole('button', { name: 'Maximize or restore window' }).click();
+  assert.ok(await page.evaluate(() => qa.commands.some(c => c.command === 'window_action' && c.args.action === 'maximize')));
+  const mac = await app(t, { platform: 'macos' });
+  assert.equal(await mac.locator('.window-controls').count(), 0);
+  const macSearch = await mac.locator('.topbar .search').boundingBox();
+  assert.ok(Math.abs(macSearch.x + macSearch.width / 2 - 640) < 1);
+});
+
+test('the sidebar glyph toggles without an intermediate layout', async t => {
+  const page = await app(t, { reducedMotion: 'no-preference' });
+  await page.locator('.sidebar-toggle svg').waitFor();
+  const sidebar = page.locator('.sidebar');
+  for (const [action, width] of [['Collapse sidebar', 64], ['Expand sidebar', 194]]) {
+    await page.getByRole('button', { name: action, exact: true }).click();
+    const layout = await sidebar.evaluate(e => ({ width: e.getBoundingClientRect().width, animating: e.getAnimations().length }));
+    assert.deepEqual(layout, { width, animating: 0 });
+  }
+});
+
+test('navigation, track artwork and playback controls stay on their shared axes', async t => {
+  const page = await app(t);
+  for (const width of [640, 800, 801, 1024, 1280]) {
+    await page.setViewportSize({width, height: 620});
+    for (const action of ['Collapse sidebar', 'Expand sidebar']) {
+      const axes = await page.evaluate(() => {
+        const center = e => {const box = e.getBoundingClientRect(); return box.x + box.width / 2;};
+        return {
+          toggle: center(document.querySelector('.sidebar-toggle svg')),
+          rail: [...document.querySelectorAll('.sidebar button svg, .current-track .cover')].map(center),
+          play: center(document.querySelector('.play-button')),
+        };
+      });
+      assert.ok(axes.rail.every(x => Math.abs(x - axes.toggle) < 1), JSON.stringify({width, action, axes}));
+      assert.ok(Math.abs(axes.play - width / 2) < 1, JSON.stringify({width, action, axes}));
+      await page.getByRole('button', {name: action, exact: true}).click();
+    }
+  }
+});
+
 test('track changes and cancelled drags clear pending seek previews', async t => {
   const page = await app(t);
   await input(page, 'Seek', 40, true);
@@ -128,15 +212,17 @@ test('track changes and cancelled drags clear pending seek previews', async t =>
   assert.equal(await value(page, 'Seek'), 0);
 });
 
-test('selected surfaces share glass and search has one focus and blur layer', async t => {
+test('active items use text emphasis and search has one focus and blur layer', async t => {
   const page = await app(t);
   await page.getByRole('button', { name: 'Now Playing', exact: true }).click();
+  await page.mouse.move(1200, 70);
   const selected = await page.locator('.sidebar .active,.queue-row.current').evaluateAll(nodes => nodes.map(e => {
     const s = getComputedStyle(e); return { background: s.backgroundColor, blur: s.backdropFilter, shadow: s.boxShadow };
   }));
   assert.equal(selected.length, 2);
   assert.deepEqual(selected[0], selected[1]);
-  assert.equal(selected[0].blur, 'blur(14px)');
+  assert.deepEqual(selected[0], {background: 'rgba(0, 0, 0, 0)', blur: 'none', shadow: 'none'});
+  assert.equal(await page.locator('.sidebar .brand').count(), 0);
   await page.getByRole('textbox', { name: 'Search music' }).focus();
   const search = await page.locator('.search').evaluate(e => {
     const outer = getComputedStyle(e), inner = getComputedStyle(e.querySelector('input'));
@@ -144,10 +230,53 @@ test('selected surfaces share glass and search has one focus and blur layer', as
   });
   assert.deepEqual(search, { outline: 'solid', blur: 'blur(14px)', innerBlur: 'none', innerOutline: 'none', background: 'rgba(0, 0, 0, 0)' });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  assert.equal(await page.getByRole('tab', { name: 'Appearance' }).evaluate(e => getComputedStyle(e).backgroundColor), selected[0].background);
-  assert.equal(await page.getByRole('tab', { name: 'Appearance' }).getAttribute('aria-selected'), 'true');
+  const appearance = page.getByRole('tab', { name: 'Appearance' });
+  assert.equal(await appearance.evaluate(e => getComputedStyle(e).backgroundColor), selected[0].background);
+  assert.equal(await appearance.getAttribute('aria-selected'), 'true');
+  const settingsHeading = await page.getByRole('heading', {name: 'Settings', exact: true}).boundingBox();
+  const firstTab = await appearance.boundingBox();
+  assert.equal(firstTab.x, settingsHeading.x);
   await page.getByRole('button', { name: 'Account', exact: true }).click();
   assert.equal(await page.locator('.account').evaluate(e => e.classList.contains('active')), true);
+});
+
+test('album colors show through an untinted header and softly shaded panels', async t => {
+  const page = await app(t);
+  const workspace = page.locator('.workspace');
+  const plainPanel = await workspace.evaluate(e => getComputedStyle(e).backgroundColor);
+  await page.evaluate(() => {
+    const invoke = window.__TAURI__.core.invoke;
+    window.__TAURI__.core.invoke = (command, args) => command === 'artwork_colors'
+      ? Promise.resolve(['#613918', '#38285B', '#2D1818', '#E6B697'])
+      : invoke(command, args);
+    qa.emit({track: {...qa.playback.track, artwork: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg'}});
+  });
+  await page.locator('.app.song-colors').waitFor();
+  assert.equal(await page.locator('.topbar').evaluate(e => getComputedStyle(e).backgroundColor), 'rgba(0, 0, 0, 0)');
+  const panel = await workspace.evaluate(e => ({ background: getComputedStyle(e).backgroundColor, radius: getComputedStyle(e).borderRadius }));
+  assert.notEqual(panel.background, plainPanel);
+  assert.match(panel.background, /\/ 0\.22\)/);
+  assert.equal(panel.radius, '8px');
+});
+
+test('Account shows the signed-in YouTube Music name, handle and avatar', async t => {
+  const page = await app(t);
+  const avatar = 'https://yt3.ggpht.com/profile-test';
+  await page.route(avatar, route => route.fulfill({path: path.join(__dirname, '../desktop/icons/icon.png')}));
+  await page.evaluate(avatar => {
+    const invoke = window.__TAURI__.core.invoke;
+    window.__TAURI__.core.invoke = (command, args) => command === 'account_profile'
+      ? Promise.resolve({name: 'Music Listener', handle: '@listener', avatar})
+      : invoke(command, args);
+    qa.emit({signed_in: true});
+  }, avatar);
+  await page.getByRole('button', {name: 'Account', exact: true}).click();
+  await page.getByRole('heading', {name: 'Music Listener', exact: true}).waitFor();
+  assert.equal(await page.locator('.account-handle').innerText(), '@listener');
+  assert.equal(await page.locator('.account-avatar img').getAttribute('src'), avatar);
+  await page.evaluate(() => qa.emit({signed_in: false}));
+  await page.getByRole('button', {name: 'Sign in with Google', exact: true}).waitFor();
+  assert.equal(await page.getByText('@listener', {exact: true}).count(), 0);
 });
 
 test('artist and playlist backgrounds follow navigation and back history', async t => {
@@ -264,6 +393,29 @@ test('lyrics start close to their source and retain smooth follow and manual scr
   assert.equal(await page.evaluate(() => qa.scrollRequests.at(-1).behavior), 'instant');
 });
 
+test('untimed lyrics preserve verses and stay readable in a compact window', async t => {
+  const page = await app(t);
+  const plain = ['First line', 'Second line', '', 'Next verse', ...Array.from({length: 30}, (_, i) => `Line ${i + 5}`)].join('\n');
+  await page.evaluate(plain => {
+    const invoke = window.__TAURI__.core.invoke;
+    window.__TAURI__.core.invoke = (command, args) => command === 'lyrics'
+      ? Promise.resolve({lines: [], plain, source: 'LRCLIB'}) : invoke(command, args);
+  }, plain);
+  await page.setViewportSize({width: 640, height: 480});
+  await page.getByRole('button', {name: 'Now Playing', exact: true}).click();
+  const lyrics = page.locator('.plain-lyrics');
+  assert.equal(await lyrics.textContent(), plain);
+  const layout = await lyrics.evaluate(e => {
+    const style = getComputedStyle(e);
+    const list = e.parentElement;
+    return {font: parseFloat(style.fontSize), line: parseFloat(style.lineHeight), whiteSpace: style.whiteSpace, scrollable: list.scrollHeight > list.clientHeight};
+  });
+  assert.ok(layout.font >= 17 && layout.line >= 28, JSON.stringify(layout));
+  assert.equal(layout.whiteSpace, 'pre-wrap');
+  assert.ok(layout.scrollable);
+  assert.equal(await page.locator('.lyric-lines button').count(), 0);
+});
+
 test('mute animates the speaker state and unmutes using the same button', async t => {
   const page = await app(t);
   await page.getByRole('button', { name: 'Mute', exact: true }).click();
@@ -297,7 +449,15 @@ test('glassy playback bar defaults on and its appearance setting saves automatic
 
 test('playlist and album play overlays start playback without opening the collection', async t => {
   const page = await app(t);
+  await page.setViewportSize({width: 800, height: 600});
   await page.getByRole('button', { name: 'Discover', exact: true }).click();
+  const playInsets = await page.locator('.music-card:has(.card-play)').evaluateAll(cards => cards.map(card => {
+    const cover = card.querySelector('.cover').getBoundingClientRect();
+    const play = card.querySelector('.card-play').getBoundingClientRect();
+    return [Math.round(cover.right - play.right), Math.round(cover.bottom - play.bottom)];
+  }));
+  assert.ok(playInsets.length >= 2);
+  assert.ok(playInsets.every(([right, bottom]) => right === 10 && bottom === 10), JSON.stringify(playInsets));
   await page.getByRole('button', { name: 'Play playlist', exact: true }).first().click();
   await page.getByRole('button', { name: 'Play album', exact: true }).first().click();
   assert.deepEqual(await page.evaluate(() => qa.pending.map(p => ({ type: p.type, value: p.value }))), [{ type: 'play_collection', value: 'VLplaylist' }, { type: 'play_collection', value: 'MPREalbum' }]);
@@ -447,6 +607,28 @@ test('catalog requests show errors without loading copy', async t => {
   await page.getByRole('alert').filter({ hasText: 'Search unavailable' }).waitFor();
 });
 
+test('Load more keeps the visible library and adds only new playlists', async t => {
+  const page = await app(t);
+  await page.evaluate(() => {
+    const invoke = window.__TAURI__.core.invoke;
+    const items = Array.from({length: 25}, (_, i) => ({id: `VLplaylist${i}`, title: `Playlist ${i + 1}`, subtitle: '', artwork: '', playable: false}));
+    window.__TAURI__.core.invoke = async (command, args) => {
+      if (command === 'catalog' && args.query.type === 'library') return {shelves: [{title: '', items}], continuation: 'next'};
+      if (command === 'catalog' && args.query.type === 'continue') {
+        return {shelves: [{title: '', items: [items[0], {...items[0], id: 'VLnew', title: 'New playlist'}]}], continuation: 'next'};
+      }
+      return invoke(command, args);
+    };
+  });
+  await page.getByRole('button', {name: 'Library', exact: true}).click();
+  await page.getByText('Playlist 25', {exact: true}).waitFor();
+  await page.getByRole('button', {name: 'Load more', exact: true}).click();
+  await page.getByText('New playlist', {exact: true}).waitFor();
+  assert.equal(await page.locator('.music-card').count(), 26);
+  assert.equal(await page.getByText('Playlist 25', {exact: true}).count(), 1);
+  assert.equal(await page.getByRole('button', {name: 'Load more', exact: true}).count(), 0);
+});
+
 test('search keeps the submitted query and ignores older results', async t => {
   const page = await app(t);
   await page.evaluate(() => {
@@ -471,14 +653,17 @@ test('search keeps the submitted query and ignores older results', async t => {
   await search.press('Enter');
   await page.waitForFunction(() => qa.searches.length === 2);
   assert.equal(await page.locator('.music-card').count(), 0, 'the previous results are hidden while the next search loads');
-  await search.fill('latest query');
+  await page.setViewportSize({width: 640, height: 480});
+  const longQuery = 'unbrokensearch'.repeat(24);
+  await search.fill(longQuery);
   await search.press('Enter');
   await page.waitForFunction(() => qa.searches.length === 3);
   await page.evaluate(() => qa.finishSearch(2, 'Latest song'));
   await page.locator('.music-card strong').filter({ hasText: 'Latest song' }).waitFor();
   await page.evaluate(() => qa.finishSearch(1, 'Older song'));
   await page.waitForTimeout(30);
-  assert.equal(await page.locator('.page-heading h1').textContent(), 'Results for “latest query”');
+  assert.equal(await page.locator('.page-heading h1').textContent(), `Results for “${longQuery}”`);
+  assert.ok(await page.locator('main').evaluate(e => e.scrollWidth <= e.clientWidth + 1));
   assert.equal(await page.locator('.music-card strong').textContent(), 'Latest song');
 });
 

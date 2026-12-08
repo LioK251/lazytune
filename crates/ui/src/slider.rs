@@ -80,11 +80,15 @@ pub fn PlaybackSlider(ui: Ui, seek: bool) -> impl IntoView {
             sending.set(false);
         });
     };
+    let mut wheel = leptos::ev::Custom::new("wheel");
+    wheel.options_mut().set_passive(false);
     view! {
         <input class=if seek {"seek"} else {"volume"} type="range"
             aria-label=if seek {"Seek"} else {"Volume"} min="0"
+            title=if seek {None} else {Some("Scroll to adjust volume")}
             max=move||maximum.get().to_string() step=if seek {"0.1"} else {"0.01"}
             prop:value=move||value.get().to_string()
+            style=move||format!("--progress:{}%", (value.get()/maximum.get()).clamp(0.0,1.0)*100.0)
             disabled=move||seek&&!ui.playback.with(|p|p.seekable)
             aria-valuetext=move||if seek {time(value.get())} else {format!("{}%", (value.get()*100.0).round())}
             on:pointerdown=move|_|{
@@ -110,5 +114,24 @@ pub fn PlaybackSlider(ui: Ui, seek: bool) -> impl IntoView {
                 preview.set(None);
             }
         />
-    }
+    }.into_inner().on(wheel, move |e: web_sys::WheelEvent| {
+        let delta = e.delta_y();
+        if seek
+            || editing.get_untracked()
+            || e.ctrl_key()
+            || delta == 0.0
+            || delta.abs() < e.delta_x().abs()
+        {
+            return;
+        }
+        e.prevent_default();
+        let current = (value.get_untracked() * 100.0).round();
+        let next = (current - delta.signum() * 5.0).clamp(0.0, 100.0);
+        if next != current {
+            let v = next / 100.0;
+            revision.update(|r| *r += 1);
+            preview.set(Some(v));
+            send(v);
+        }
+    })
 }

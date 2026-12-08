@@ -78,6 +78,22 @@ test('source-reset recovery cannot prime mismatched IDs or buffering media',asyn
   }
 });
 test('catalog requests use the site network manager without navigating playback',async()=>{const e=environment();await e.window.__lazytune.request(7,'catalog',{type:'search',value:'test'});assert.equal(e.calls[0].endpoint,'/search');assert.equal(e.calls[0].body.query,'test');assert.equal(e.reports[0].id,7);});
+test('profile requests return only the active YouTube Music profile', async () => {
+  const e = environment();
+  const avatar = 'https://yt3.ggpht.com/profile-test';
+  e.nodes['ytmusic-app'].networkManager.fetch = async endpoint => {
+    assert.equal(endpoint, '/account/account_menu');
+    return {actions: [{openPopupAction: {popup: {multiPageMenuRenderer: {header: {activeAccountHeaderRenderer: {
+      accountName: {runs: [{text: 'Music Listener'}]}, channelHandle: {simpleText: '@listener'},
+      accountPhoto: {thumbnails: [{url: avatar}]}, email: 'unused@example.test',
+    }}}}}}]};
+  };
+  await e.window.__lazytune.request(7, 'profile', null);
+  assert.deepEqual(e.reports.at(-1).result, {name: 'Music Listener', handle: '@listener', avatar});
+  e.window.ytcfg.get = () => false;
+  await e.window.__lazytune.request(8, 'profile', null);
+  assert.equal(e.reports.at(-1).result, null);
+});
 test('play and pause use the existing song without reloading it',async()=>{const e=environment();await e.window.__lazytune.request(1,'command',{type:'play',value:'dQw4w9WgXcQ'});assert.deepEqual(e.calls,['play']);await e.window.__lazytune.request(2,'command',{type:'toggle'});assert.ok(e.calls.includes('pause'));});
 test('the first play starts once the requested song is ready, without replaying the old song',async()=>{
   const e=environment();e.video.readyState=0;e.player.getPlayerState=()=>-1;

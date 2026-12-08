@@ -250,8 +250,29 @@ impl Ui {
                     }
                     if append {
                         self.page.update(|p| {
-                            p.shelves.extend(page.shelves);
-                            p.continuation = page.continuation;
+                            let mut seen: std::collections::HashSet<_> = p
+                                .shelves
+                                .iter()
+                                .flat_map(|shelf| shelf.items.iter().map(|item| item.id.clone()))
+                                .collect();
+                            for mut shelf in page.shelves {
+                                shelf.items.retain(|item| seen.insert(item.id.clone()));
+                                if shelf.items.is_empty() {
+                                    continue;
+                                }
+                                if let Some(last) = p
+                                    .shelves
+                                    .last_mut()
+                                    .filter(|last| last.title == shelf.title)
+                                {
+                                    last.items.extend(shelf.items);
+                                } else {
+                                    p.shelves.push(shelf);
+                                }
+                            }
+                            p.continuation = page
+                                .continuation
+                                .filter(|token| Some(token) != p.continuation.as_ref());
                         });
                     } else {
                         if self.route.get_untracked() == "browse" && !page.artwork.is_empty() {
@@ -262,7 +283,7 @@ impl Ui {
                 }
                 Err(e) => self.error.set(e),
             }
-            if self.route.get_untracked() == "home" {
+            if !append && self.route.get_untracked() == "home" {
                 if let Ok(page) =
                     call::<CatalogPage>("catalog", json!({"query":CatalogRequest::Library})).await
                 {
@@ -620,12 +641,26 @@ fn App() -> impl IntoView {
         style
     }>
       <div class="artwork-background">{move||{let source=match ui.route.get().as_str(){"browse"=>ui.browse_artwork.get(),"player"=>wallpaper.get().unwrap_or_else(||if ui.settings.with(|s|s.theme.artwork_colors){ui.track.with(|t|t.artwork.clone())}else{String::new()}),_=>String::new()};if source.is_empty(){None}else{Some(view!{<img src=source alt=""/>})}}}</div>
-      <a class="skip-link" href="#content">"Skip to content"</a><Show when=move||{let p=ui.platform.get();!p.is_empty()&&p!="macos"}><header class="titlebar"><div class="title-drag" on:mousedown=move|e:web_sys::MouseEvent|{if e.button()==0{if e.detail()==2{ui.window_action("maximize")}else{ui.window_action("drag")}}}/><div class="window-controls"><button aria-label="Minimize window" on:click=move|_|ui.window_action("minimize")><svg viewBox="0 0 16 16"><path d="M3 8h10"/></svg></button><button aria-label="Maximize or restore window" on:click=move|_|ui.window_action("maximize")><svg viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9"/></svg></button><button class="window-close" aria-label="Close window" on:click=move|_|ui.window_action("close")><Icon name="close"/></button></div></header></Show><div class="shell" class:sidebar-collapsed=move||ui.settings.with(|s|s.sidebar_collapsed)><aside class="sidebar">
-        <a class="brand" href="#" on:click=move|e|{e.prevent_default();ui.navigate("home");}><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h3.5v12.5h7.3V20H5z" fill="currentColor"/><path d="m12 5 8 4.7-8 4.7z" fill="currentColor" opacity="0.65"/></svg><span>"lazytune"</span></a>
+      <a class="skip-link" href="#content">"Skip to content"</a>
+      <header class="topbar">
+        <div class="topbar-navigation">
+          <button class="icon-button sidebar-toggle" aria-label=move||if ui.settings.with(|s|s.sidebar_collapsed){"Expand sidebar"}else{"Collapse sidebar"} title="Toggle sidebar" on:click=move|_|{ui.settings.update(|s|s.sidebar_collapsed = !s.sidebar_collapsed);ui.save_plugins();}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+          <button class="icon-button" title="Go back" aria-label="Go back" on:click=move|_|ui.back()><Icon name="back"/></button>
+        </div>
+        <form class="search" on:submit=move|e|{e.prevent_default();let q=ui.query.get_untracked();if !q.trim().is_empty(){ui.route.set("search".into());ui.load(CatalogRequest::Search(q),false);}}><Icon name="search"/><input aria-label="Search music" placeholder="Search songs, artists, albums" prop:value=move||ui.query.get() on:input=move|e|ui.query.set(event_target_value(&e))/></form>
+        <Show when=move||ui.platform.with(|p|!p.is_empty()&&p!="macos")>
+          <div class="title-drag" on:mousedown=move|e:web_sys::MouseEvent|{if e.button()==0{if e.detail()==2{ui.window_action("maximize")}else{ui.window_action("drag")}}}/>
+          <div class="window-controls">
+            <button aria-label="Minimize window" on:click=move|_|ui.window_action("minimize")><svg viewBox="0 0 16 16"><path d="M3 8h10"/></svg></button>
+            <button aria-label="Maximize or restore window" on:click=move|_|ui.window_action("maximize")><svg viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9"/></svg></button>
+            <button class="window-close" aria-label="Close window" on:click=move|_|ui.window_action("close")><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button>
+          </div>
+        </Show>
+      </header>
+      <div class="shell" class:sidebar-collapsed=move||ui.settings.with(|s|s.sidebar_collapsed)><aside class="sidebar">
         <nav aria-label="Main navigation"><Nav ui route="home" label="Discover" icon="home"/><Nav ui route="library" label="Library" icon="library"/><Nav ui route="liked" label="Liked Music" icon="heart"/><Nav ui route="player" label="Now Playing" icon="music"/></nav>
         <div class="sidebar-bottom"><button class="account" class:active=move||matches!(ui.route.get().as_str(),"account"|"signin") aria-label="Account" title="Account" on:click=move|_|ui.show_player("login")><Icon name="user"/><span>"Account"</span></button><Nav ui route="settings" label="Settings" icon="settings"/></div>
-      </aside><div class="workspace"><header class="topbar"><button class="icon-button sidebar-toggle" aria-label=move||if ui.settings.with(|s|s.sidebar_collapsed){"Expand sidebar"}else{"Collapse sidebar"} title="Toggle sidebar" on:click=move|_|{ui.settings.update(|s|s.sidebar_collapsed = !s.sidebar_collapsed);ui.save_plugins();}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button><button class="icon-button" title="Go back" aria-label="Go back" on:click=move|_|ui.back()><Icon name="back"/></button>
-        <form class="search" on:submit=move|e|{e.prevent_default();let q=ui.query.get_untracked();if !q.trim().is_empty(){ui.route.set("search".into());ui.load(CatalogRequest::Search(q),false);}}><Icon name="search"/><input aria-label="Search music" placeholder="Search songs, artists, albums" prop:value=move||ui.query.get() on:input=move|e|ui.query.set(event_target_value(&e))/></form></header>
+      </aside><div class="workspace">
         <main id="content" tabindex="-1" class:embedded=move||matches!(ui.route.get().as_str(),"video"|"signin")>{move||match ui.route.get().as_str(){"settings"=>view!{<SettingsView ui/>}.into_any(),"player"=>view!{<PlayerView ui/>}.into_any(),"video"|"signin"=>view!{<EmbeddedPlayer ui/>}.into_any(),"account"=>view!{<AccountView ui/>}.into_any(),_=>view!{<CatalogView ui/>}.into_any()}}</main>
       </div></div><Transport ui/>
       <Show when=move||!ui.notice.get().is_empty()><div class="toast" role="status"><span>{move||ui.notice.get()}</span><Show when=move||ui.notice.with(|n|n.contains("Skipped a SponsorBlock"))><button class="text-button" on:click=move|_|spawn_local(async move{ui.message(call::<()>("undo_skip",json!({})).await);})>"Undo"</button></Show><button class="icon-button" aria-label="Dismiss notification" on:click=move|_|ui.notice.set(String::new())><Icon name="close"/></button></div></Show>
@@ -665,7 +700,7 @@ fn CatalogView(ui: Ui) -> impl IntoView {
         let sections = if home {ui.settings.with(|s|s.theme.layout.home.clone())} else {vec!["recommendations".into()]};
         sections.into_iter().map(|section| {
             let shelves = if section=="library" {ui.home_library.get().shelves} else {ui.page.get().shelves};
-            shelves.into_iter().map(|s|view!{<ShelfView ui shelf=s fallback_title=String::new()/>}).collect_view()
+            shelves.into_iter().map(|s|view!{<ShelfView ui shelf=s/>}).collect_view()
         }).collect_view()
       }}
       <Show when=move||ui.page.with(|p|p.continuation.is_some())><button class="secondary load-more" disabled=move||ui.loading.get() on:click=move|_|{if let Some(token)=ui.page.get_untracked().continuation{ui.load(CatalogRequest::Continue{token,search:ui.route.get_untracked()=="search"},true);}}>"Load more"</button></Show>
@@ -673,15 +708,15 @@ fn CatalogView(ui: Ui) -> impl IntoView {
     }
 }
 #[component]
-fn ShelfView(ui: Ui, shelf: Shelf, fallback_title: String) -> impl IntoView {
-    let limit = RwSignal::new(24usize);
-    let title = if shelf.title.is_empty() {
-        fallback_title
-    } else {
-        shelf.title
-    };
-    let items = StoredValue::new(shelf.items);
-    view! {<section class="music-section"><div class="section-heading"><h2>{title}</h2></div><div class="music-grid">{move||items.get_value().into_iter().take(limit.get()).map(|item|{let play=item.clone();let collection=!item.playable&&(item.id.starts_with("VL")||item.id.starts_with("MPRE"));let play_label=if item.playable{"Play track"}else if item.id.starts_with("MPRE"){"Play album"}else{"Play playlist"};let enqueue=StoredValue::new(item.id.clone());view!{<article class="music-card"><button class="card-open" on:click=move|e|{if !text_selected(&e){ui.open(play.clone())}}><Cover url=item.artwork/><strong>{item.title}</strong><small>{item.subtitle}</small></button><Show when=move||item.playable||collection><button class="card-play" aria-label=play_label title="Play" on:click=move|_|ui.command(if item.playable{PlayerCommand::Play(enqueue.get_value())}else{PlayerCommand::PlayCollection(enqueue.get_value())})><Icon name="play"/></button></Show><Show when=move||item.playable><button class="add-queue" aria-label="Add to queue" title="Add to queue" on:click=move|_|ui.command(PlayerCommand::Enqueue(enqueue.get_value()))><Icon name="plus"/></button></Show></article>}}).collect_view()}</div><Show when=move||{items.with_value(Vec::len)>limit.get()}><button class="text-button" on:click=move|_|limit.update(|n|*n+=24)>"Show more"</button></Show></section>}
+fn ShelfView(ui: Ui, shelf: Shelf) -> impl IntoView {
+    view! {
+        <section class="music-section">
+            {(!shelf.title.is_empty()).then(||view!{<div class="section-heading"><h2>{shelf.title}</h2></div>})}
+            <div class="music-grid">
+                {shelf.items.into_iter().map(|item|{let play=item.clone();let collection=!item.playable&&(item.id.starts_with("VL")||item.id.starts_with("MPRE"));let play_label=if item.playable{"Play track"}else if item.id.starts_with("MPRE"){"Play album"}else{"Play playlist"};let enqueue=StoredValue::new(item.id.clone());view!{<article class="music-card"><button class="card-open" on:click=move|e|{if !text_selected(&e){ui.open(play.clone())}}><Cover url=item.artwork/><strong>{item.title}</strong><small>{item.subtitle}</small></button><Show when=move||item.playable||collection><button class="card-play" aria-label=play_label title="Play" on:click=move|_|ui.command(if item.playable{PlayerCommand::Play(enqueue.get_value())}else{PlayerCommand::PlayCollection(enqueue.get_value())})><Icon name="play"/></button></Show><Show when=move||item.playable><button class="add-queue" aria-label="Add to queue" title="Add to queue" on:click=move|_|ui.command(PlayerCommand::Enqueue(enqueue.get_value()))><Icon name="plus"/></button></Show></article>}}).collect_view()}
+            </div>
+        </section>
+    }
 }
 #[component]
 fn FollowButton(ui: Ui) -> impl IntoView {
@@ -727,7 +762,48 @@ fn EmbeddedPlayer(ui: Ui) -> impl IntoView {
 }
 #[component]
 fn AccountView(ui: Ui) -> impl IntoView {
-    view! {<section class="account-page"><svg class="account-logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h3.5v12.5h7.3V20H5z" fill="currentColor"/><path d="m12 5 8 4.7-8 4.7z" fill="currentColor" opacity="0.65"/></svg><h1>"YouTube Music"</h1><Show when=move||ui.playback.with(|p|p.signed_in) fallback=move||view!{<p>"Sign in to access your library, playlists, and recommendations."</p><button class="primary google-signin" on:click=move|_|ui.navigate("signin")><strong aria-hidden="true">"G"</strong>"Sign in with Google"</button><small>"Your session is stored on this device."</small>}><p>"Your account is connected."</p><div class="actions"><button class="primary" on:click=move|_|ui.navigate("library")>"Open library"</button><button class="secondary" on:click=move|_|spawn_local(async move{ui.message(call::<()>("logout",json!({})).await);ui.page.set(CatalogPage::default());ui.home_library.set(CatalogPage::default());})>"Sign out"</button></div></Show></section>}
+    view! {
+        <section class="account-page">
+            <Show when=move||ui.playback.with(|p|p.signed_in) fallback=move||view!{
+                <h1>"YouTube Music"</h1>
+                <p>"Sign in to access your library, playlists, and recommendations."</p>
+                <button class="primary google-signin" on:click=move|_|ui.navigate("signin")>
+                    <strong aria-hidden="true">"G"</strong>"Sign in with Google"
+                </button>
+                <small>"Your session is stored on this device."</small>
+            }>
+                <ConnectedAccount ui/>
+            </Show>
+        </section>
+    }
+}
+#[component]
+fn ConnectedAccount(ui: Ui) -> impl IntoView {
+    let profile = RwSignal::new(None::<AccountProfile>);
+    let missing_avatar = RwSignal::new(false);
+    spawn_local(async move {
+        if let Ok(account) = call::<Option<AccountProfile>>("account_profile", json!({})).await {
+            profile.try_set(account);
+        }
+    });
+    view! {
+        <div class="account-avatar" aria-hidden="true">
+            {move||profile.with(|p|p.as_ref().filter(|p|!p.avatar.is_empty()&&!missing_avatar.get()).map(|p|p.avatar.clone()))
+                .map(|src|view!{<img src=src alt="" referrerpolicy="no-referrer" on:error=move|_|missing_avatar.set(true)/>}.into_any())
+                .unwrap_or_else(||view!{<Icon name="user"/>}.into_any())}
+        </div>
+        <h1>{move||profile.with(|p|p.as_ref().map(|p|if p.name.is_empty(){&p.handle}else{&p.name}).filter(|name|!name.is_empty()).cloned().unwrap_or_else(||"YouTube Music".into()))}</h1>
+        {move||profile.with(|p|p.as_ref().filter(|p|!p.name.is_empty()&&!p.handle.is_empty()).map(|p|view!{<p class="account-handle">{p.handle.clone()}</p>}))}
+        <p>"Your account is connected."</p>
+        <div class="actions">
+            <button class="primary" on:click=move|_|ui.navigate("library")>"Open library"</button>
+            <button class="secondary" on:click=move|_|spawn_local(async move{
+                ui.message(call::<()>("logout",json!({})).await);
+                ui.page.set(CatalogPage::default());
+                ui.home_library.set(CatalogPage::default());
+            })>"Sign out"</button>
+        </div>
+    }
 }
 #[component]
 fn PlayerView(ui: Ui) -> impl IntoView {
@@ -802,9 +878,19 @@ fn LyricsBlock(ui: Ui) -> impl IntoView {
             );
         }
     });
-    view! {<section class="player-block lyrics"><div class="section-heading"><h2>"Lyrics"</h2><button class="text-button" on:click=move|_|{ui.lyric_id.set(String::new());ui.load_lyrics();}>"Refresh"</button></div><p class="lyric-source">{move||ui.lyrics.with(|l|l.source.clone())}</p><div class="lyric-lines" node_ref=list tabindex="0" aria-label="Lyrics">{move||{
+    view! {<section class="player-block lyrics"><div class="section-heading"><h2>"Lyrics"</h2><button class="text-button" on:click=move|_|{ui.lyric_id.set(String::new());ui.load_lyrics();}>"Refresh"</button></div>
+    <Show when=move||ui.lyrics.with(|l|!l.source.is_empty()&&(!l.lines.is_empty()||!l.plain.trim().is_empty()))>
+        <p class="lyric-source">{move||ui.lyrics.with(|l|l.source.clone())}</p>
+    </Show>
+    <div class="lyric-lines" node_ref=list tabindex="0" aria-label="Lyrics">{move||{
         let lyrics=ui.lyrics.get();
-        if lyrics.lines.is_empty(){view!{<p class="plain-lyrics">{if lyrics.plain.is_empty(){"No lyrics available.".into()}else{lyrics.plain}}</p>}.into_any()}
+        if lyrics.lines.is_empty(){
+            if lyrics.plain.trim().is_empty(){
+                view!{<p class="lyric-empty">{if lyrics.source.is_empty(){"No lyrics available.".into()}else{lyrics.source}}</p>}.into_any()
+            }else{
+                view!{<p class="plain-lyrics">{lyrics.plain}</p>}.into_any()
+            }
+        }
         else{lyrics.lines.into_iter().enumerate().map(|(i,line)|view!{<button id=format!("lyric-{i}") class:active=move||active.get()==Some(i) class:near=move||active.get().is_some_and(|a|a.abs_diff(i)<=1) aria-current=move||if active.get()==Some(i){"true"}else{"false"} on:click=move|e|{if !text_selected(&e){ui.command(PlayerCommand::Seek{position:(line.time+ui.settings.with_untracked(|s|s.plugins.lyrics_offset)).max(0.0),track_id:ui.track.with_untracked(|t|t.id.clone())})}}>{line.text}</button>}).collect_view().into_any()}
     }}</div></section>}
 }
