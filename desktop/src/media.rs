@@ -11,7 +11,7 @@ use tauri::{
 };
 struct Controls(Mutex<MediaControls>);
 pub fn setup(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let show = MenuItem::with_id(app, "show", "Open lazytune", true, None::<&str>)?;
+    let show = MenuItem::with_id(app, "show", "Open LazyTune", true, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "toggle", "Play / pause", true, None::<&str>)?;
     let next = MenuItem::with_id(app, "next", "Next track", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
@@ -20,7 +20,7 @@ pub fn setup(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .icon(tauri::image::Image::from_bytes(include_bytes!(
             "../icons/icon.png"
         ))?)
-        .tooltip("lazytune")
+        .tooltip("LazyTune")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
@@ -64,7 +64,7 @@ pub fn setup(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .map(|h| h.0);
     match MediaControls::new(PlatformConfig {
         dbus_name: "lazytune",
-        display_name: "lazytune",
+        display_name: "LazyTune",
         hwnd,
     }) {
         Ok(mut controls) => {

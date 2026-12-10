@@ -14,7 +14,13 @@ async function app(t, options = {}) {
   t.after(() => page.close());
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
-    if (url.hostname !== 'lazytune.test') return route.abort();
+    if (url.hostname !== 'lazytune.test') {
+      if (options.artwork && route.request().resourceType() === 'image' &&
+          ['i.ytimg.com', 'yt3.googleusercontent.com'].includes(url.hostname)) {
+        return route.fulfill({ path: path.join(__dirname, '../desktop/icons/icon.png') });
+      }
+      return route.abort();
+    }
     const file = path.basename(url.pathname) || 'index.html';
     const contentType = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' }[path.extname(file)];
     await route.fulfill({ body: await fs.readFile(path.join(__dirname, '../dist', file)), contentType });
@@ -35,7 +41,20 @@ async function app(t, options = {}) {
         if (command === 'bootstrap') return { platform: options.platform || 'windows', settings: options.settings || {}, playback, version: 'test', warning: options.warning || null };
         if (command === 'check_update') return options.update || null;
         if (command === 'player_command') return new Promise((resolve, reject) => pending.push({ ...args.command, resolve, reject }));
-        if (command === 'catalog') return { shelves: [{ title: 'Artists', items: [{ id: 'UCartist', title: 'Artist', subtitle: '', artwork: 'https://yt3.googleusercontent.com/artist', playable: false }, { id: 'VLplaylist', title: 'Playlist', subtitle: '', artwork: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg', playable: false }, { id: 'MPREalbum', title: 'Album', subtitle: 'Artist', artwork: '', playable: false }, { id: track.id, title: 'Track', subtitle: 'Artist', artwork: '', playable: true }] }], continuation: null, subscription: args.query.type==='browse'&&args.query.value==='UCartist'?{channel_id:'UCofficial',followed:false}:null };
+        if (command === 'catalog') {
+          const artist = args.query.type === 'browse' && args.query.value === 'UCartist';
+          return {
+            shelves: [{ title: 'Artists', items: [
+              { id: 'UCartist', title: 'Artist', subtitle: '', artwork: 'https://yt3.googleusercontent.com/artist', playable: false },
+              { id: 'VLplaylist', title: 'Playlist', subtitle: '', artwork: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg', playable: false },
+              { id: 'MPREalbum', title: 'Album', subtitle: 'Artist', artwork: '', playable: false },
+              { id: track.id, title: 'Track', subtitle: 'Artist', artwork: '', playable: true },
+            ] }],
+            continuation: null,
+            subscription: artist ? { channel_id: 'UCofficial', followed: false } : null,
+            artist_top_songs: artist ? 'VLPLtopSongs' : null,
+          };
+        }
         if (command === 'plugin_status') return [];
         if (command === 'lyrics') return { lines: Array.from({ length: 40 }, (_, i) => ({ time: i * 5, text: `Lyric line ${i}` })), plain: '', source: 'Test' };
         if (command === 'apply_theme') { window.qa.appliedTheme = args.theme; return args.theme; }
@@ -166,8 +185,17 @@ test('search stays centered between aligned desktop controls', async t => {
   assert.ok(await page.evaluate(() => qa.commands.some(c => c.command === 'window_action' && c.args.action === 'maximize')));
   const mac = await app(t, { platform: 'macos' });
   assert.equal(await mac.locator('.window-controls').count(), 0);
-  const macSearch = await mac.locator('.topbar .search').boundingBox();
-  assert.ok(Math.abs(macSearch.x + macSearch.width / 2 - 640) < 1);
+  assert.equal(await mac.title(), 'LazyTune');
+  for (const width of [1280, 640]) {
+    await mac.setViewportSize({ width, height: 480 });
+    const macSearch = await mac.locator('.topbar .search').boundingBox();
+    const controls = await mac.locator('.topbar-navigation').boundingBox();
+    assert.ok(Math.abs(macSearch.x + macSearch.width / 2 - width / 2) < 1);
+    assert.ok(controls.x >= 84 && controls.x + controls.width <= macSearch.x);
+    assert.equal(controls.y + controls.height / 2, macSearch.y + macSearch.height / 2);
+  }
+  await mac.mouse.click(610, 28);
+  await mac.waitForFunction(() => qa.commands.some(c => c.command === 'window_action' && c.args.action === 'drag'));
 });
 
 test('the sidebar glyph toggles without an intermediate layout', async t => {
@@ -280,18 +308,92 @@ test('Account shows the signed-in YouTube Music name, handle and avatar', async 
 });
 
 test('artist and playlist backgrounds follow navigation and back history', async t => {
-  const page = await app(t);
+  const page = await app(t, { artwork: true });
   await page.getByRole('button', { name: 'Discover', exact: true }).click();
   await page.locator('.card-open').filter({ hasText: /^Artist$/ }).first().click();
-  assert.equal(await page.locator('.artwork-background img').getAttribute('src'), 'https://yt3.googleusercontent.com/artist');
+  await page.locator('.artwork-background img.current[src="https://yt3.googleusercontent.com/artist"]').waitFor();
   await page.locator('.card-open').filter({ hasText: /^Playlist$/ }).click();
-  assert.equal(await page.locator('.artwork-background img').getAttribute('src'), 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg');
+  await page.locator('.artwork-background img.current[src="https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"]').waitFor();
   await page.getByRole('button', { name: 'Go back', exact: true }).click();
-  assert.equal(await page.locator('.artwork-background img').getAttribute('src'), 'https://yt3.googleusercontent.com/artist');
+  await page.locator('.artwork-background img.current[src="https://yt3.googleusercontent.com/artist"]').waitFor();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   assert.equal(await page.locator('.artwork-background img').count(), 0);
   await page.getByRole('button', { name: 'Go back', exact: true }).click();
   assert.equal(await page.locator('.artwork-background img').count(), 0);
+});
+
+test('album backgrounds follow the song across pages and respect page artwork and wallpaper', async t => {
+  const wallpaper = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==';
+  const theme = JSON.parse(await fs.readFile(path.join(__dirname, '../themes/monochrome.lazytune-theme'), 'utf8'));
+  theme.wallpaper = { format: 'png', data: wallpaper };
+  const page = await app(t, { settings: { theme }, artwork: true });
+  const background = page.locator('.artwork-background img.current');
+  const expectArtwork = src => page.locator(`.artwork-background img.current[src="${src}"]`).waitFor();
+  const art = 'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg';
+  const nextArt = 'https://i.ytimg.com/vi/xsdTzjogYBM/mqdefault.jpg';
+  await page.evaluate(artwork => qa.emit({ track: { ...qa.playback.track, artwork } }), art);
+  for (const name of ['Discover', 'Library', 'Liked Music', 'Account', 'Settings']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    assert.equal(await background.getAttribute('src'), art, name);
+  }
+  const search = page.getByRole('textbox', { name: 'Search music' });
+  await search.fill('Music');
+  await search.press('Enter');
+  assert.equal(await background.getAttribute('src'), art);
+  await page.evaluate(artwork => qa.emit({ track: { ...qa.playback.track, artwork } }), nextArt);
+  await expectArtwork(nextArt);
+  await page.locator('.card-open').filter({ hasText: /^Artist$/ }).click();
+  await expectArtwork('https://yt3.googleusercontent.com/artist');
+  await page.locator('.card-open').getByText('Album', { exact: true }).click();
+  await expectArtwork(nextArt);
+  await page.getByRole('button', { name: 'Now Playing', exact: true }).click();
+  await expectArtwork(`data:image/png;base64,${wallpaper}`);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('checkbox', { name: /^Use album artwork as background/ }).uncheck();
+  await background.waitFor({ state: 'detached' });
+});
+
+test('song artwork keeps the current cover until the next image loads, then crossfades', async t => {
+  const page = await app(t, { artwork: true, reducedMotion: 'no-preference' });
+  const background = page.locator('.artwork-background');
+  const first = 'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg';
+  const next = 'https://i.ytimg.com/vi/xsdTzjogYBM/mqdefault.jpg';
+  const failed = 'https://i.ytimg.com/vi/ZrOKjDZ0tkA/mqdefault.jpg';
+  const sendTrack = (id, artwork, duration = 180) => page.evaluate(
+    track => qa.emit({ track: { ...qa.playback.track, ...track }, duration: track.duration }), { id, artwork, duration });
+  const current = src => background.locator(`img.current[src="${src}"]`);
+  await sendTrack('dQw4w9WgXcQ', first);
+  await current(first).waitFor();
+  await sendTrack('xsdTzjogYBM', '', 0);
+  assert.equal(await current(first).count(), 1, 'keep the cover while the next track hydrates');
+
+  let releaseImage;
+  const pending = new Promise(resolve => { releaseImage = resolve; });
+  await page.route(next, async route => {
+    await pending;
+    await route.fulfill({ path: path.join(__dirname, '../desktop/icons/icon.png') });
+  });
+  try {
+    await sendTrack('xsdTzjogYBM', next);
+    const incoming = background.locator(`img[src="${next}"]`);
+    assert.equal(await incoming.evaluate(img => getComputedStyle(img).opacity), '0');
+    assert.equal(await current(first).count(), 1);
+  } finally {
+    releaseImage();
+  }
+  await current(next).waitFor();
+  assert.match(await current(next).evaluate(img => getComputedStyle(img).animationName), /artwork-fade-in/);
+  const outgoing = background.locator(`img.loaded[src="${first}"]`);
+  assert.equal(await outgoing.count(), 1);
+  await outgoing.waitFor({ state: 'detached' });
+
+  await page.route(failed, route => route.abort());
+  await sendTrack('ZrOKjDZ0tkA', failed);
+  await background.locator(`img[src="${failed}"]`).waitFor({ state: 'detached' });
+  assert.equal(await current(next).count(), 1);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await sendTrack('dQw4w9WgXcQ', first);
+  assert.equal(await current(first).evaluate(img => getComputedStyle(img).animationName), 'none');
 });
 
 test('video uses one highlighted toggle, including in a narrow window', async t => {
@@ -325,18 +427,19 @@ test('add to queue stays transparent and still queues the track', async t => {
   assert.equal(await page.getByRole('heading', { name: 'Discover', exact: true }).count(), 1);
 });
 
-test('long queue titles cannot push the artwork over the lyrics', async t => {
+test('the cover and lyrics stay close together without overlap from long queue titles', async t => {
   const page = await app(t);
   await page.evaluate(() => qa.emit({ queue: [{ ...qa.playback.track, title: 'it was the middle of October and we were young again' }] }));
   await page.getByRole('button', { name: 'Now Playing', exact: true }).click();
-  for (const width of [1280, 1129, 1024]) {
-    await page.setViewportSize({ width, height: 820 });
-    const bounds = await page.evaluate(() => {
-      const artwork = document.querySelector('.now-artwork').getBoundingClientRect();
+  for (const viewport of [{ width: 1280, height: 820 }, { width: 1129, height: 622 }, { width: 1024, height: 620 }]) {
+    await page.setViewportSize(viewport);
+    const geometry = await page.evaluate(() => {
+      const artwork = document.querySelector('.now-artwork>.cover').getBoundingClientRect();
       const lyrics = document.querySelector('.lyrics').getBoundingClientRect();
-      return { artworkRight: artwork.right, lyricsLeft: lyrics.left };
+      return { gap: lyrics.left - artwork.right, cover: artwork.width };
     });
-    assert.ok(bounds.artworkRight + 20 <= bounds.lyricsLeft, JSON.stringify({ width, ...bounds }));
+    assert.ok(geometry.gap >= 24 && geometry.gap <= 40, JSON.stringify({ viewport, ...geometry }));
+    assert.ok(geometry.cover >= 260, JSON.stringify({ viewport, ...geometry }));
   }
 });
 
@@ -358,7 +461,7 @@ test('lyrics match the cover and metadata height as the window and title change'
   }
 });
 
-test('lyrics start close to their source and retain smooth follow and manual scrolling', async t => {
+test('timed lyrics animate at their timestamp and retain smooth follow and manual scrolling', async t => {
   const page = await app(t, { reducedMotion: 'no-preference' });
   await page.evaluate(() => {
     qa.emit({ position: 0 });
@@ -371,9 +474,14 @@ test('lyrics start close to their source and retain smooth follow and manual scr
   });
   await page.getByRole('button', { name: 'Now Playing', exact: true }).click();
   await page.locator('#lyric-0.active').waitFor();
-  const gap = await page.evaluate(() => document.querySelector('#lyric-0').getBoundingClientRect().top - document.querySelector('.lyric-source').getBoundingClientRect().bottom);
+  assert.equal(await page.locator('.lyric-source').count(), 0);
+  const gap = await page.evaluate(() => document.querySelector('#lyric-0').getBoundingClientRect().top - document.querySelector('.lyric-lines').getBoundingClientRect().top);
   assert.ok(gap >= 0 && gap <= 16, `lyrics top gap was ${gap}px`);
+  await page.evaluate(() => qa.emit({ position: 79.99 }));
+  assert.equal(await page.locator('#lyric-16').getAttribute('aria-current'), 'false');
   await page.evaluate(() => qa.emit({ position: 80 }));
+  assert.equal(await page.locator('#lyric-16').getAttribute('aria-current'), 'true');
+  assert.equal(await page.locator('#lyric-16 span').evaluate(e => getComputedStyle(e).animationName), 'lyric-sweep');
   await page.waitForFunction(() => {
     const line = document.querySelector('#lyric-16').getBoundingClientRect(), list = document.querySelector('.lyric-lines').getBoundingClientRect();
     return Math.abs(line.top + line.height / 2 - list.top - list.height / 2) < 3;
@@ -386,11 +494,15 @@ test('lyrics start close to their source and retain smooth follow and manual scr
   await page.evaluate(() => qa.emit({ position: 81 }));
   assert.equal(await page.locator('.lyric-lines').evaluate(e => e.scrollTop), 0, 'manual scrolling remains until the next line');
   await page.evaluate(() => qa.emit({ position: 85 }));
+  assert.equal(await page.locator('#lyric-17 span').evaluate(e => getComputedStyle(e).animationName), 'none');
   await page.waitForFunction(() => {
     const line = document.querySelector('#lyric-17').getBoundingClientRect(), list = document.querySelector('.lyric-lines').getBoundingClientRect();
     return Math.abs(line.top + line.height / 2 - list.top - list.height / 2) < 3;
   });
   assert.equal(await page.evaluate(() => qa.scrollRequests.at(-1).behavior), 'instant');
+  await page.locator('#lyric-17').click();
+  assert.deepEqual(await page.evaluate(() => qa.pending[0].value), { position: 85, track_id: 'dQw4w9WgXcQ' });
+  await page.evaluate(() => qa.finish());
 });
 
 test('untimed lyrics preserve verses and stay readable in a compact window', async t => {
@@ -414,6 +526,7 @@ test('untimed lyrics preserve verses and stay readable in a compact window', asy
   assert.equal(layout.whiteSpace, 'pre-wrap');
   assert.ok(layout.scrollable);
   assert.equal(await page.locator('.lyric-lines button').count(), 0);
+  assert.equal(await page.locator('.lyrics').getByText('LRCLIB', { exact: true }).count(), 0);
 });
 
 test('mute animates the speaker state and unmutes using the same button', async t => {
@@ -554,6 +667,29 @@ test('artists can be followed and a failed unfollow preserves the state', async 
   assert.equal(await page.getByRole('button', { name: 'Following', exact: true }).count(), 1);
 });
 
+test('artist Play uses the ordered top-songs playlist without requiring sign-in', async t => {
+  const page = await app(t);
+  await page.locator('.current-track .artist-link').click();
+  const actions = page.locator('.artist-actions');
+  const follow = actions.getByRole('button', { name: 'Follow', exact: true });
+  const play = actions.getByRole('button', { name: 'Play top songs', exact: true });
+  await follow.waitFor();
+  const followBounds = await follow.boundingBox();
+  const playBounds = await play.boundingBox();
+  assert.equal(playBounds.height, followBounds.height);
+  assert.equal(playBounds.y, followBounds.y);
+  const icon = await play.locator('svg').boundingBox();
+  const label = await play.locator('span').boundingBox();
+  const contentCenter = (icon.x + label.x + label.width) / 2;
+  assert.ok(Math.abs(contentCenter - playBounds.x - playBounds.width / 2) < 1);
+  assert.ok(Math.abs(icon.y + icon.height / 2 - label.y - label.height / 2) < 1);
+  await play.click();
+  assert.deepEqual(await page.evaluate(() => qa.pending.map(({type, value}) => ({type, value}))), [
+    { type: 'play_collection', value: 'VLPLtopSongs' },
+  ]);
+  await page.evaluate(() => qa.finish());
+});
+
 test('an old artist follow button is hidden while another artist loads', async t => {
   const page = await app(t);
   await page.locator('.current-track .artist-link').click();
@@ -565,7 +701,10 @@ test('an old artist follow button is hidden while another artist loads', async t
   });
   await page.locator('.current-track .artist-link').click();
   assert.equal(await page.getByRole('button', { name: 'Follow', exact: true }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Play top songs', exact: true }).count(), 0);
   await page.evaluate(() => qa.resolveCatalog({shelves:[],continuation:null,subscription:{channel_id:'UCnext',followed:false}}));
+  await page.getByRole('button', { name: 'Play top songs', exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Play top songs', exact: true }).isDisabled(), true);
   await page.getByRole('button', { name: 'Follow', exact: true }).waitFor();
 });
 
@@ -573,16 +712,17 @@ test('short windows keep bounded artwork and full song metadata above playback c
   const page = await app(t);
   await page.evaluate(() => qa.emit({ track: { ...qa.playback.track, title: 'A longer song title that wraps onto another line in a narrow player', artist: 'An artist with a longer name' } }));
   await page.getByRole('button', { name: 'Now Playing', exact: true }).click();
-  for (const viewport of [{ width: 1088, height: 742 }, { width: 1024, height: 680 }, { width: 1600, height: 900 }]) {
+  for (const viewport of [{ width: 640, height: 480 }, { width: 800, height: 560 }, { width: 1088, height: 742 }, { width: 1024, height: 680 }, { width: 1600, height: 900 }]) {
     await page.setViewportSize(viewport);
     const bounds = await page.evaluate(() => {
       const cover = document.querySelector('.now-artwork>.cover').getBoundingClientRect();
       const metadata = document.querySelector('.now-artwork>p').getBoundingClientRect();
       const footer = document.querySelector('.transport').getBoundingClientRect();
-      return { coverWidth: cover.width, coverHeight: cover.height, metadataBottom: metadata.bottom, footerTop: footer.top };
+      return { coverWidth: cover.width, coverHeight: cover.height, coverRight: cover.right, metadataLeft: metadata.left, metadataBottom: metadata.bottom, footerTop: footer.top };
     });
     assert.ok(bounds.coverWidth <= 360 && Math.abs(bounds.coverWidth - bounds.coverHeight) < 1, JSON.stringify({ viewport, bounds }));
     assert.ok(bounds.metadataBottom < bounds.footerTop, JSON.stringify({ viewport, bounds }));
+    if (viewport.width <= 800) assert.ok(bounds.metadataLeft - bounds.coverRight >= 19, JSON.stringify({ viewport, bounds }));
   }
 });
 
@@ -683,7 +823,7 @@ test('sign-in Retry recreates only the login surface and Back returns to account
 
 test('an update is acknowledged after rendering and opens the validated release command', async t => {
   const page = await app(t, { update: { version: '0.1.2', release_url: 'https://github.com/LioK251/lazytune/releases/tag/v0.1.2' } });
-  await page.getByText('lazytune 0.1.2 is available', { exact: true }).waitFor();
+  await page.getByText('LazyTune 0.1.2 is available', { exact: true }).waitFor();
   await page.waitForFunction(() => qa.commands.some(c => c.command === 'acknowledge_update'));
   assert.equal(await page.evaluate(() => qa.commands.filter(c => c.command === 'acknowledge_update').length), 1);
   await page.getByRole('button', { name: 'View release', exact: true }).click();

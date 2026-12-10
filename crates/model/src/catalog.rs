@@ -64,6 +64,8 @@ pub struct CatalogPage {
     pub artwork: String,
     #[serde(default)]
     pub subscription: Option<ArtistSubscription>,
+    #[serde(default)]
+    pub artist_top_songs: Option<String>,
 }
 fn text(v: &Value) -> String {
     if let Some(s) = v.get("simpleText").and_then(Value::as_str) {
@@ -171,7 +173,13 @@ fn item(v: &Value) -> Option<CatalogItem> {
     })
 }
 pub fn parse_catalog(value: &Value) -> CatalogPage {
-    fn walk(v: &Value, page: &mut CatalogPage, loose: &mut Vec<CatalogItem>, depth: u8) {
+    fn walk(
+        v: &Value,
+        page: &mut CatalogPage,
+        loose: &mut Vec<CatalogItem>,
+        artist_songs: &mut bool,
+        depth: u8,
+    ) {
         if depth > 32
             || page.shelves.iter().map(|s| s.items.len()).sum::<usize>() + loose.len() >= 500
         {
@@ -180,7 +188,7 @@ pub fn parse_catalog(value: &Value) -> CatalogPage {
         if let Some(i) = item(v) {
             loose.push(i);
             if let Some(contents) = v.pointer("/musicCardShelfRenderer/contents") {
-                walk(contents, page, loose, depth + 1);
+                walk(contents, page, loose, artist_songs, depth + 1);
             }
             return;
         }
@@ -204,6 +212,18 @@ pub fn parse_catalog(value: &Value) -> CatalogPage {
             "musicPlaylistShelfRenderer",
         ] {
             if let Some(r) = v.get(key) {
+                // The artist's first song shelf links to its ordered playlist.
+                if key == "musicShelfRenderer" && std::mem::take(artist_songs) {
+                    page.artist_top_songs = r
+                        .pointer("/title/runs/0/navigationEndpoint/browseEndpoint/browseId")
+                        .and_then(Value::as_str)
+                        .filter(|id| {
+                            id.starts_with("VL")
+                                && id.len() > 2
+                                && CatalogRequest::Browse((*id).into()).validate().is_ok()
+                        })
+                        .map(str::to_owned);
+                }
                 if !loose.is_empty() {
                     page.shelves.push(Shelf {
                         title: String::new(),
@@ -219,7 +239,7 @@ pub fn parse_catalog(value: &Value) -> CatalogPage {
                 );
                 let mut items = Vec::new();
                 if let Some(contents) = r.get("contents") {
-                    walk(contents, page, &mut items, depth + 1);
+                    walk(contents, page, &mut items, artist_songs, depth + 1);
                 }
                 if !items.is_empty() {
                     page.shelves.push(Shelf { title, items });
@@ -236,13 +256,13 @@ pub fn parse_catalog(value: &Value) -> CatalogPage {
             Value::Object(m) => {
                 for (k, v) in m {
                     if !["menu", "trackingParams", "background", "header"].contains(&k.as_str()) {
-                        walk(v, page, loose, depth + 1);
+                        walk(v, page, loose, artist_songs, depth + 1);
                     }
                 }
             }
             Value::Array(a) => {
                 for v in a {
-                    walk(v, page, loose, depth + 1);
+                    walk(v, page, loose, artist_songs, depth + 1);
                 }
             }
             _ => {}
@@ -278,7 +298,11 @@ pub fn parse_catalog(value: &Value) -> CatalogPage {
         }
     }
     let mut loose = Vec::new();
-    walk(value, &mut page, &mut loose, 0);
+    let mut artist_songs = page.subscription.is_some()
+        || value
+            .pointer("/header/musicImmersiveHeaderRenderer")
+            .is_some();
+    walk(value, &mut page, &mut loose, &mut artist_songs, 0);
     if !loose.is_empty() {
         page.shelves.push(Shelf {
             title: String::new(),
@@ -358,6 +382,36 @@ mod tests {
         let subscription = parse_catalog(&input).subscription.unwrap();
         assert_eq!(subscription.channel_id, "UCofficial");
         assert!(subscription.followed);
+    }
+    #[test]
+    fn artist_top_songs_use_the_song_shelf_playlist() {
+        let mut input = serde_json::json!({
+            "header": {"musicImmersiveHeaderRenderer": {
+                "playButton": {"buttonRenderer": {
+                    "navigationEndpoint": {"watchEndpoint": {"playlistId": "RDshuffle"}}
+                }}
+            }},
+            "contents": [
+                {"musicCarouselShelfRenderer": {"title": {"simpleText": "Albums"}}},
+                {"musicShelfRenderer": {"title": {"runs": [{
+                    "text": "Canciones",
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": "VLPLtopSongs"}}
+                }]}}},
+                {"musicShelfRenderer": {"title": {"runs": [{
+                    "text": "Videos",
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": "VLPLvideos"}}
+                }]}}}
+            ]
+        });
+        assert_eq!(
+            parse_catalog(&input).artist_top_songs.as_deref(),
+            Some("VLPLtopSongs")
+        );
+        input["contents"][1]["musicShelfRenderer"]["title"]["runs"][0]["navigationEndpoint"]
+            ["browseEndpoint"]["browseId"] = "VL/not-a-playlist".into();
+        assert_eq!(parse_catalog(&input).artist_top_songs, None);
+        input.as_object_mut().unwrap().remove("header");
+        assert_eq!(parse_catalog(&input).artist_top_songs, None);
     }
     #[test]
     fn music_shelf_keeps_browse_and_play_targets_separate() {

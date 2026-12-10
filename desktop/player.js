@@ -51,8 +51,11 @@
         if(player?.setVolume) {try {player.setVolume(pendingVolume*100);pendingVolume=null;}catch {}}
       }
     }
-    const now = performance.now(); if (!force && now - lastEmit < 750) return; lastEmit=now;
-    const p=api(),v=$('#movie_player video'),d=p?.getVideoData?.() ?? {}, response=p?.getPlayerResponse?.() ?? {};
+    const v=$('#movie_player video'), now=performance.now();
+    const interval=v&&!v.paused&&!v.ended?200:750;
+    if(!force&&now-lastEmit<interval)return;
+    lastEmit=now;
+    const p=api(),d=p?.getVideoData?.() ?? {}, response=p?.getPlayerResponse?.() ?? {};
     const id=d.video_id||timeline.id,consistent=!!d.video_id&&d.video_id===response.videoDetails?.videoId;
     if(timeline.id!==id){timeline={id,position:0,duration:0};metadata={};}
     if(consistent) {

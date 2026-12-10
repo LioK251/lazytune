@@ -1,4 +1,4 @@
-# lazytune
+# LazyTune
 
 A small Rust desktop client for YouTube Music. Windows, macOS, and Linux use their system webview instead of bundling Electron or Chromium.
 

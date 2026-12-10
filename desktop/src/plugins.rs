@@ -136,7 +136,7 @@ pub async fn lyrics(app: &AppHandle) -> Result<Lyrics, String> {
         ])
         .send()
         .await
-        .map_err(|_| "Could not reach LRCLIB")?;
+        .map_err(|_| "Could not load lyrics")?;
     if r.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(Lyrics {
             source: "No lyrics found for this track".into(),
@@ -157,7 +157,7 @@ pub async fn lyrics(app: &AppHandle) -> Result<Lyrics, String> {
     Ok(Lyrics {
         lines: parse_lrc(synced),
         plain,
-        source: "LRCLIB".into(),
+        ..Lyrics::default()
     })
 }
 pub async fn artwork_colors(app: &AppHandle) -> Result<Vec<String>, String> {

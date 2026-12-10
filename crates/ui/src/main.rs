@@ -537,7 +537,36 @@ fn App() -> impl IntoView {
                 .map(|w| format!("data:image/{};base64,{}", w.format, w.data))
         })
     });
-    let artwork = Memo::new(move |_| ui.track.with(|t| t.artwork.clone()));
+    let artwork = Memo::new(move |previous: Option<&String>| {
+        ui.track.with(|track| {
+            if track.artwork.is_empty() && !track.id.is_empty() && track.duration <= 0.0 {
+                previous.cloned().unwrap_or_default()
+            } else {
+                track.artwork.clone()
+            }
+        })
+    });
+    let background = Memo::new(move |_| {
+        match ui.route.get().as_str() {
+            "browse" => {
+                let source = ui.browse_artwork.get();
+                if !source.is_empty() {
+                    return source;
+                }
+            }
+            "player" => {
+                if let Some(source) = wallpaper.get() {
+                    return source;
+                }
+            }
+            _ => {}
+        }
+        if ui.settings.with(|s| s.theme.artwork_colors) {
+            artwork.get()
+        } else {
+            String::new()
+        }
+    });
     Effect::new(move || {
         let image = artwork.get();
         if image.is_empty() || !ui.settings.with(|s| s.theme.song_colors) {
@@ -635,12 +664,12 @@ fn App() -> impl IntoView {
             Duration::from_secs(5),
         );
     });
-    view! {<div class="app" class:glassy-player=move||ui.settings.with(|s|s.theme.glassy_player) class:song-colors=move||ui.settings.with(|s|s.theme.song_colors)&&ui.colors.with(|c|c.len()==4) style=move||{
+    view! {<div class="app" class:macos=move||ui.platform.with(|p|p=="macos") class:glassy-player=move||ui.settings.with(|s|s.theme.glassy_player) class:song-colors=move||ui.settings.with(|s|s.theme.song_colors)&&ui.colors.with(|c|c.len()==4) style=move||{
         let mut style=ui.preview.with(|p|p.as_ref().map(theme_style).unwrap_or_else(||ui.settings.with(|s|theme_style(&s.theme))));
         ui.colors.with(|c|{if c.len()==4&&ui.settings.with(|s|s.theme.song_colors){style.push_str(&format!(";--song-a:{};--song-b:{};--song-c:{};--accent:{};--bg:#171717;--surface:#222222;--text:#DDDDDD;--muted:#BBBBBB",c[0],c[1],c[2],c[3]));}});
         style
     }>
-      <div class="artwork-background">{move||{let source=match ui.route.get().as_str(){"browse"=>ui.browse_artwork.get(),"player"=>wallpaper.get().unwrap_or_else(||if ui.settings.with(|s|s.theme.artwork_colors){ui.track.with(|t|t.artwork.clone())}else{String::new()}),_=>String::new()};if source.is_empty(){None}else{Some(view!{<img src=source alt=""/>})}}}</div>
+      <ArtworkBackground source=background/>
       <a class="skip-link" href="#content">"Skip to content"</a>
       <header class="topbar">
         <div class="topbar-navigation">
@@ -648,8 +677,10 @@ fn App() -> impl IntoView {
           <button class="icon-button" title="Go back" aria-label="Go back" on:click=move|_|ui.back()><Icon name="back"/></button>
         </div>
         <form class="search" on:submit=move|e|{e.prevent_default();let q=ui.query.get_untracked();if !q.trim().is_empty(){ui.route.set("search".into());ui.load(CatalogRequest::Search(q),false);}}><Icon name="search"/><input aria-label="Search music" placeholder="Search songs, artists, albums" prop:value=move||ui.query.get() on:input=move|e|ui.query.set(event_target_value(&e))/></form>
+        <Show when=move||ui.platform.with(|p|!p.is_empty())>
+          <div class="title-drag" on:mousedown=move|e:web_sys::MouseEvent|{if e.button()==0{if e.detail()==2&&!ui.platform.with_untracked(|p|p=="macos"){ui.window_action("maximize")}else{ui.window_action("drag")}}}/>
+        </Show>
         <Show when=move||ui.platform.with(|p|!p.is_empty()&&p!="macos")>
-          <div class="title-drag" on:mousedown=move|e:web_sys::MouseEvent|{if e.button()==0{if e.detail()==2{ui.window_action("maximize")}else{ui.window_action("drag")}}}/>
           <div class="window-controls">
             <button aria-label="Minimize window" on:click=move|_|ui.window_action("minimize")><svg viewBox="0 0 16 16"><path d="M3 8h10"/></svg></button>
             <button aria-label="Maximize or restore window" on:click=move|_|ui.window_action("maximize")><svg viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9"/></svg></button>
@@ -669,6 +700,74 @@ fn App() -> impl IntoView {
     </div>}
 }
 #[component]
+fn ArtworkBackground(source: Memo<String>) -> impl IntoView {
+    #[derive(Clone)]
+    struct Layer {
+        id: u64,
+        url: String,
+        loaded: bool,
+    }
+    let layers = RwSignal::new(Vec::<Layer>::new());
+    let sequence = StoredValue::new(0_u64);
+    let current = Memo::new(move |_| {
+        layers.with(|layers| {
+            layers
+                .iter()
+                .rfind(|layer| layer.loaded)
+                .map(|layer| layer.id)
+        })
+    });
+    Effect::new(move || {
+        let url = source.get();
+        if url.is_empty() {
+            layers.set(Vec::new());
+            return;
+        }
+        let id = sequence.get_value() + 1;
+        sequence.set_value(id);
+        layers.update(|layers| {
+            layers.retain(|layer| layer.loaded);
+            if layers.last().is_none_or(|layer| layer.url != url) {
+                layers.push(Layer {
+                    id,
+                    url,
+                    loaded: false,
+                });
+            }
+        });
+    });
+    view! {
+        <div class="artwork-background" aria-hidden="true">
+            <For each=move||layers.get() key=|layer|layer.id children=move|layer|{
+                let id = layer.id;
+                view! {
+                    <img src=layer.url alt=""
+                        class:loaded=move||layers.with(|layers|layers.iter().any(|layer|layer.id==id&&layer.loaded))
+                        class:current=move||current.get()==Some(id)
+                        on:load=move|_|{
+                            let changed = layers.try_update(|layers|{
+                                let Some(next)=layers.last_mut().filter(|layer|layer.id==id&&!layer.loaded) else{return false;};
+                                if source.with_untracked(|url|url!=&next.url) { return false; }
+                                next.loaded=true;
+                                if layers.len()>2 { layers.remove(0); }
+                                true
+                            }).unwrap_or(false);
+                            if changed {
+                                set_timeout(move||{
+                                    layers.try_update(|layers|layers.retain(|layer|layer.id>=id));
+                                },Duration::from_millis(380));
+                            }
+                        }
+                        on:error=move|_|{
+                            layers.try_update(|layers|layers.retain(|layer|layer.id!=id||layer.loaded));
+                        }
+                    />
+                }
+            }/>
+        </div>
+    }
+}
+#[component]
 fn UpdateNotice(ui: Ui, update: UpdateInfo) -> impl IntoView {
     let element = NodeRef::<html::Div>::new();
     let acknowledged = RwSignal::new(false);
@@ -683,7 +782,7 @@ fn UpdateNotice(ui: Ui, update: UpdateInfo) -> impl IntoView {
             });
         }
     });
-    view! {<div class="toast update-notice" role="status" node_ref=element><span>{format!("lazytune {} is available",version.get_value())}</span><button class="text-button" on:click=move|_|spawn_local(async move{
+    view! {<div class="toast update-notice" role="status" node_ref=element><span>{format!("LazyTune {} is available",version.get_value())}</span><button class="text-button" on:click=move|_|spawn_local(async move{
         match call::<()>("open_update",json!({"version":version.get_value()})).await {
             Ok(())=>ui.update_notice.set(None),
             Err(error)=>ui.notice.set(error),
@@ -693,7 +792,16 @@ fn UpdateNotice(ui: Ui, update: UpdateInfo) -> impl IntoView {
 #[component]
 fn CatalogView(ui: Ui) -> impl IntoView {
     view! {
-      <div class="page-heading"><h1 class:selectable=move||ui.route.get()=="browse">{move||match ui.route.get().as_str(){"home"=>"Discover".into(),"search"=>ui.current_query.with(|request|match request{CatalogRequest::Search(query)=>format!("Results for “{query}”"),_=>"Search".into()}),"library"=>"Library".into(),"liked"=>"Liked Music".into(),_=>ui.browse_title.get()}}</h1><Show when=move||ui.route.get()=="browse"&&!ui.loading.get()&&ui.page.with(|p|p.subscription.is_some())><FollowButton ui/></Show></div>
+      <div class="page-heading"><h1 class:selectable=move||ui.route.get()=="browse">{move||match ui.route.get().as_str(){"home"=>"Discover".into(),"search"=>ui.current_query.with(|request|match request{CatalogRequest::Search(query)=>format!("Results for “{query}”"),_=>"Search".into()}),"library"=>"Library".into(),"liked"=>"Liked Music".into(),_=>ui.browse_title.get()}}</h1>
+        <Show when=move||ui.route.get()=="browse"&&!ui.loading.get()&&ui.page.with(|p|p.subscription.is_some()||p.artist_top_songs.is_some())>
+          <div class="actions artist-actions">
+            <button class="primary" aria-label="Play top songs" disabled=move||ui.page.with(|p|p.artist_top_songs.is_none())
+                title=move||ui.page.with(|p|if p.artist_top_songs.is_some(){"Play top songs"}else{"Top songs playlist unavailable"})
+                on:click=move|_|{if let Some(id)=ui.page.with_untracked(|p|p.artist_top_songs.clone()){ui.command(PlayerCommand::PlayCollection(id));}}><Icon name="play"/><span>"Play"</span></button>
+            <Show when=move||ui.page.with(|p|p.subscription.is_some())><FollowButton ui/></Show>
+          </div>
+        </Show>
+      </div>
       <Show when=move||!ui.error.get().is_empty()><section class="empty-state" role="alert"><p>{move||ui.error.get()}</p><div class="actions"><button class="secondary" on:click=move|_|ui.load(ui.current_query.get_untracked(),false)>"Retry"</button><button class="secondary" on:click=move|_|ui.show_player("login")>"Open YouTube Music"</button></div></section></Show>
       {move||{
         let home = ui.route.get()=="home";
@@ -843,21 +951,21 @@ fn LyricsBlock(ui: Ui) -> impl IntoView {
         if let (Some(index), Some(container)) = (index, list.get()) {
             set_timeout(
                 move || {
+                    if active.try_get_untracked().flatten() != Some(index) {
+                        return;
+                    }
                     let Some(line) = container
                         .query_selector(&format!("#lyric-{index}"))
                         .ok()
                         .flatten()
+                        .and_then(|line| line.dyn_into::<web_sys::HtmlElement>().ok())
                     else {
                         return;
                     };
-                    let rect = line.get_bounding_client_rect();
-                    let parent = container.get_bounding_client_rect();
                     let options = web_sys::ScrollToOptions::new();
                     options.set_top(
-                        (container.scroll_top() as f64 + rect.y()
-                            - parent.y()
-                            - parent.height() / 2.0
-                            + rect.height() / 2.0)
+                        (f64::from(line.offset_top())
+                            + f64::from(line.offset_height() - container.client_height()) / 2.0)
                             .max(0.0),
                     );
                     let reduced = web_sys::window()
@@ -879,9 +987,6 @@ fn LyricsBlock(ui: Ui) -> impl IntoView {
         }
     });
     view! {<section class="player-block lyrics"><div class="section-heading"><h2>"Lyrics"</h2><button class="text-button" on:click=move|_|{ui.lyric_id.set(String::new());ui.load_lyrics();}>"Refresh"</button></div>
-    <Show when=move||ui.lyrics.with(|l|!l.source.is_empty()&&(!l.lines.is_empty()||!l.plain.trim().is_empty()))>
-        <p class="lyric-source">{move||ui.lyrics.with(|l|l.source.clone())}</p>
-    </Show>
     <div class="lyric-lines" node_ref=list tabindex="0" aria-label="Lyrics">{move||{
         let lyrics=ui.lyrics.get();
         if lyrics.lines.is_empty(){
@@ -891,7 +996,7 @@ fn LyricsBlock(ui: Ui) -> impl IntoView {
                 view!{<p class="plain-lyrics">{lyrics.plain}</p>}.into_any()
             }
         }
-        else{lyrics.lines.into_iter().enumerate().map(|(i,line)|view!{<button id=format!("lyric-{i}") class:active=move||active.get()==Some(i) class:near=move||active.get().is_some_and(|a|a.abs_diff(i)<=1) aria-current=move||if active.get()==Some(i){"true"}else{"false"} on:click=move|e|{if !text_selected(&e){ui.command(PlayerCommand::Seek{position:(line.time+ui.settings.with_untracked(|s|s.plugins.lyrics_offset)).max(0.0),track_id:ui.track.with_untracked(|t|t.id.clone())})}}>{line.text}</button>}).collect_view().into_any()}
+        else{lyrics.lines.into_iter().enumerate().map(|(i,line)|view!{<button id=format!("lyric-{i}") class:active=move||active.get()==Some(i) class:near=move||active.get().is_some_and(|a|a.abs_diff(i)<=1) aria-current=move||if active.get()==Some(i){"true"}else{"false"} on:click=move|e|{if !text_selected(&e){ui.command(PlayerCommand::Seek{position:(line.time+ui.settings.with_untracked(|s|s.plugins.lyrics_offset)).max(0.0),track_id:ui.track.with_untracked(|t|t.id.clone())})}}><span>{line.text}</span></button>}).collect_view().into_any()}
     }}</div></section>}
 }
 fn main() {

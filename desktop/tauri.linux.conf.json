@@ -1,0 +1,15 @@
+{
+  "bundle": {
+    "linux": {
+      "deb": {
+        "provides": ["lazytune"],
+        "conflicts": ["lazytune"],
+        "replaces": ["lazytune"]
+      },
+      "rpm": {
+        "provides": ["lazytune"],
+        "obsoletes": ["lazytune"]
+      }
+    }
+  }
+}

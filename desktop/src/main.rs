@@ -130,7 +130,7 @@ fn main() {
             }
         }),
         Err(e) => {
-            rfd::MessageDialog::new().set_title("lazytune could not start").set_description(format!("{e}\n\nWindows needs Microsoft Edge WebView2 Runtime. Linux needs WebKitGTK 4.1 and the GStreamer codecs listed in README.md.")).set_level(rfd::MessageLevel::Error).show();
+            rfd::MessageDialog::new().set_title("LazyTune could not start").set_description(format!("{e}\n\nWindows needs Microsoft Edge WebView2 Runtime. Linux needs WebKitGTK 4.1 and the GStreamer codecs listed in README.md.")).set_level(rfd::MessageLevel::Error).show();
         }
     }
 }

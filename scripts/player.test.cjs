@@ -18,6 +18,26 @@ function environment(origin='https://music.youtube.com',config){
   vm.runInContext(source,context);return {context,window,video,player,reports,calls,toggle,tick,nodes,handlers,fire(name){for(const fn of events[name]??[])fn();},advance(ms){now+=ms;},async elapse(ms){for(let left=ms;left>0;left-=100){now+=Math.min(100,left);for(const [id,t] of timers){if(t.at<=now){timers.delete(id);t.fn();}}for(let n=0;n<5;n++)await Promise.resolve();}}};
 }
 test('bridge is not installed on an unrelated origin',()=>assert.equal(environment('https://evil.test').window.__lazytune,undefined));
+test('the song clock reports lyric boundaries between watchdog ticks',()=>{
+  const e=environment();
+  const position=()=>e.reports.findLast(r=>r.kind==='snapshot').snapshot.position;
+  e.tick();
+  assert.equal(position(),5);
+  e.advance(250);
+  e.video.currentTime=5.25;
+  e.fire('timeupdate');
+  assert.equal(position(),5.25);
+  e.advance(250);
+  e.video.currentTime=5.5;
+  e.fire('timeupdate');
+  assert.equal(position(),5.5);
+  e.video.paused=true;
+  e.fire('pause');
+  const pausedCount=e.reports.length;
+  e.advance(250);
+  e.fire('timeupdate');
+  assert.equal(e.reports.length,pausedCount);
+});
 test('transport Play primes paused or missing media despite stale API playing state',async()=>{
   for(const missing of [false,true]){
     const e=environment();e.video.paused=true;if(missing)delete e.nodes['#movie_player video'];

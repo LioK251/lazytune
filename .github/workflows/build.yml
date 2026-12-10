@@ -133,8 +133,8 @@ jobs:
       - name: Verify macOS bundle
         if: runner.os == 'macOS'
         run: |
-          codesign --verify --deep --strict target/release/bundle/macos/lazytune.app
-          file target/release/bundle/macos/lazytune.app/Contents/MacOS/lazytune
+          codesign --verify --deep --strict target/release/bundle/macos/LazyTune.app
+          file target/release/bundle/macos/LazyTune.app/Contents/MacOS/lazytune
       - name: Assemble artifacts and checksums
         uses: actions/download-artifact@v4
         with:
