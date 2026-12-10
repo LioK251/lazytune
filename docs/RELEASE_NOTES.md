@@ -1,6 +1,6 @@
 LazyTune 0.1.4 brings animated lyrics, artwork backgrounds across the app, and quicker access to an artist's top songs.
 
-- Timed lyrics animate as each line starts, with more frequent playback updates. Now Playing displays the lyrics without the provider label.
+- Timed lyrics brighten on cue, then ease into heavier type with a soft glow. The lyric list glides between lines and yields to manual scrolling. Playback updates more frequently, and Now Playing keeps the provider label out of the lyric view.
 - The current album artwork can appear behind any page and crossfades when the song changes. Dedicated page artwork and custom Now Playing wallpaper take priority.
 - **Play** sits beside **Follow** and starts the artist's top songs in order when YouTube Music supplies a top-songs playlist.
 - Now Playing gives the cover more room and brings the lyrics closer. In narrow windows, the title and artist sit beside the cover.

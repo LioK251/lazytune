@@ -5,8 +5,10 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use wasm_bindgen::{prelude::*, JsCast};
 use wasm_bindgen_futures::{spawn_local, JsFuture};
+mod lyrics;
 mod settings;
 mod slider;
+use lyrics::LyricsBlock;
 use settings::SettingsView;
 use slider::PlaybackSlider;
 
@@ -934,70 +936,6 @@ fn PlayerBlock(ui: Ui, block: Block) -> impl IntoView {
         Block::Lyrics=>view!{<LyricsBlock ui/>}.into_any(),
         Block::Details=>view!{<section class="player-block"><h2>"Track details"</h2><dl><dt>"Artist"</dt><dd>{move||ui.track.get().artist}</dd><dt>"Duration"</dt><dd>{move||time(ui.playback.with(|p|p.duration))}</dd><dt>"Source"</dt><dd>"YouTube Music"</dd></dl></section>}.into_any(),
     }
-}
-#[component]
-fn LyricsBlock(ui: Ui) -> impl IntoView {
-    let list = NodeRef::<html::Div>::new();
-    let active = Memo::new(move |_| {
-        ui.lyrics.with(|l| {
-            active_lyric(
-                &l.lines,
-                ui.playback.with(|p| p.position) - ui.settings.with(|s| s.plugins.lyrics_offset),
-            )
-        })
-    });
-    Effect::new(move || {
-        let index = active.get();
-        if let (Some(index), Some(container)) = (index, list.get()) {
-            set_timeout(
-                move || {
-                    if active.try_get_untracked().flatten() != Some(index) {
-                        return;
-                    }
-                    let Some(line) = container
-                        .query_selector(&format!("#lyric-{index}"))
-                        .ok()
-                        .flatten()
-                        .and_then(|line| line.dyn_into::<web_sys::HtmlElement>().ok())
-                    else {
-                        return;
-                    };
-                    let options = web_sys::ScrollToOptions::new();
-                    options.set_top(
-                        (f64::from(line.offset_top())
-                            + f64::from(line.offset_height() - container.client_height()) / 2.0)
-                            .max(0.0),
-                    );
-                    let reduced = web_sys::window()
-                        .and_then(|w| {
-                            w.match_media("(prefers-reduced-motion: reduce)")
-                                .ok()
-                                .flatten()
-                        })
-                        .is_some_and(|m| m.matches());
-                    options.set_behavior(if reduced {
-                        web_sys::ScrollBehavior::Instant
-                    } else {
-                        web_sys::ScrollBehavior::Smooth
-                    });
-                    container.scroll_to_with_scroll_to_options(&options);
-                },
-                Duration::from_millis(16),
-            );
-        }
-    });
-    view! {<section class="player-block lyrics"><div class="section-heading"><h2>"Lyrics"</h2><button class="text-button" on:click=move|_|{ui.lyric_id.set(String::new());ui.load_lyrics();}>"Refresh"</button></div>
-    <div class="lyric-lines" node_ref=list tabindex="0" aria-label="Lyrics">{move||{
-        let lyrics=ui.lyrics.get();
-        if lyrics.lines.is_empty(){
-            if lyrics.plain.trim().is_empty(){
-                view!{<p class="lyric-empty">{if lyrics.source.is_empty(){"No lyrics available.".into()}else{lyrics.source}}</p>}.into_any()
-            }else{
-                view!{<p class="plain-lyrics">{lyrics.plain}</p>}.into_any()
-            }
-        }
-        else{lyrics.lines.into_iter().enumerate().map(|(i,line)|view!{<button id=format!("lyric-{i}") class:active=move||active.get()==Some(i) class:near=move||active.get().is_some_and(|a|a.abs_diff(i)<=1) aria-current=move||if active.get()==Some(i){"true"}else{"false"} on:click=move|e|{if !text_selected(&e){ui.command(PlayerCommand::Seek{position:(line.time+ui.settings.with_untracked(|s|s.plugins.lyrics_offset)).max(0.0),track_id:ui.track.with_untracked(|t|t.id.clone())})}}><span>{line.text}</span></button>}).collect_view().into_any()}
-    }}</div></section>}
 }
 fn main() {
     console_error_panic_hook::set_once();

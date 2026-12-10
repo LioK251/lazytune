@@ -461,47 +461,93 @@ test('lyrics match the cover and metadata height as the window and title change'
   }
 });
 
-test('timed lyrics animate at their timestamp and retain smooth follow and manual scrolling', async t => {
+test('lyrics emphasize the active line immediately and let the type settle gradually', async t => {
   const page = await app(t, { reducedMotion: 'no-preference' });
-  await page.evaluate(() => {
-    qa.emit({ position: 0 });
-    qa.scrollRequests = [];
-    const scrollTo = Element.prototype.scrollTo;
-    Element.prototype.scrollTo = function(options) {
-      if (this.classList.contains('lyric-lines')) qa.scrollRequests.push(options);
-      return scrollTo.call(this, options);
-    };
-  });
+  await page.evaluate(() => qa.emit({ position: 0 }));
   await page.getByRole('button', { name: 'Now Playing', exact: true }).click();
   await page.locator('#lyric-0.active').waitFor();
   assert.equal(await page.locator('.lyric-source').count(), 0);
   const gap = await page.evaluate(() => document.querySelector('#lyric-0').getBoundingClientRect().top - document.querySelector('.lyric-lines').getBoundingClientRect().top);
   assert.ok(gap >= 0 && gap <= 16, `lyrics top gap was ${gap}px`);
   await page.evaluate(() => qa.emit({ position: 79.99 }));
-  assert.equal(await page.locator('#lyric-16').getAttribute('aria-current'), 'false');
+  const line = page.locator('#lyric-16');
+  assert.equal(await line.getAttribute('aria-current'), 'false');
   await page.evaluate(() => qa.emit({ position: 80 }));
-  assert.equal(await page.locator('#lyric-16').getAttribute('aria-current'), 'true');
-  assert.equal(await page.locator('#lyric-16 span').evaluate(e => getComputedStyle(e).animationName), 'lyric-sweep');
-  await page.waitForFunction(() => {
-    const line = document.querySelector('#lyric-16').getBoundingClientRect(), list = document.querySelector('.lyric-lines').getBoundingClientRect();
-    return Math.abs(line.top + line.height / 2 - list.top - list.height / 2) < 3;
+  assert.equal(await line.getAttribute('aria-current'), 'true');
+  const emphasis = await line.locator('span').evaluate(span => {
+    const motion = span.getAnimations().find(animation => animation.transitionProperty === 'transform');
+    motion.currentTime = 0;
+    const style = getComputedStyle(span);
+    const opacity = style.opacity;
+    const visibleInk = style.color === getComputedStyle(span.parentElement).color;
+    const scale = () => new DOMMatrixReadOnly(getComputedStyle(span).transform).a;
+    const start = scale();
+    motion.currentTime = 160;
+    const middle = scale();
+    for (const animation of span.getAnimations()) animation.finish();
+    return { opacity, visibleInk, duration: motion.effect.getTiming().duration, start, middle,
+      end: scale(), stroke: parseFloat(style.webkitTextStrokeWidth) };
   });
-  assert.equal(await page.evaluate(() => qa.scrollRequests.at(-1).behavior), 'smooth');
+  assert.equal(emphasis.opacity, '1');
+  assert.equal(emphasis.visibleInk, true);
+  assert.ok(emphasis.duration >= 500);
+  assert.ok(emphasis.start < emphasis.middle && emphasis.middle < emphasis.end && emphasis.end > 1);
+  assert.ok(emphasis.stroke > 0 && emphasis.stroke <= .23, 'weight is added gently without changing the line layout');
+});
+
+test('lyric follow glides across consecutive timestamps and gives way to manual scrolling', async t => {
+  const page = await app(t, { reducedMotion: 'no-preference' });
+  await page.getByRole('button', { name: 'Now Playing', exact: true }).click();
+  await page.locator('#lyric-20.active').waitFor();
+  const time = new Date('2026-12-11T00:00:00Z');
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(+time + 1000));
+  const emit = async position => {
+    await page.evaluate(position => qa.emit({ position }), position);
+    await page.locator(`#lyric-${Math.floor(position / 5)}.active`).waitFor({ state: 'attached' });
+  };
+  const scroll = () => page.locator('.lyric-lines').evaluate(list => {
+    const line = list.querySelector('.active');
+    return { position: list.scrollTop, target: line.offsetTop + (line.offsetHeight - list.clientHeight) / 2 };
+  });
+  await emit(80);
+  await page.clock.runFor(64);
+  const start = await scroll();
+  assert.ok(Math.abs(start.position - start.target) <= 1, `a seek to a distant line centers immediately (${JSON.stringify(start)})`);
+
+  await emit(85);
+  await page.clock.runFor(180);
+  const midway = await scroll();
+  assert.ok(midway.position > start.position + 4 && midway.position < midway.target - 4, 'the scroll is still gliding at 180 ms');
+
+  await emit(90);
+  await page.clock.runFor(48);
+  const retargeted = await scroll();
+  assert.ok(retargeted.position > midway.position && retargeted.position - midway.position < 24, 'momentum continues into the next line');
+  await page.clock.runFor(790);
+  const settled = await scroll();
+  assert.ok(Math.abs(settled.position - settled.target) <= 1, 'the latest line settles at center');
+
+  await emit(95);
+  await page.clock.runFor(120);
+  await page.locator('.lyric-lines').evaluate(list => {
+    list.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -3000 }));
+    list.scrollTop = 0;
+  });
+  await page.clock.runFor(850);
+  await emit(96);
+  assert.equal((await scroll()).position, 0, 'manual scrolling cancels the current glide');
+
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.locator('.lyric-lines').hover();
-  await page.mouse.wheel(0, -3000);
-  await page.waitForFunction(() => document.querySelector('.lyric-lines').scrollTop === 0);
-  await page.evaluate(() => qa.emit({ position: 81 }));
-  assert.equal(await page.locator('.lyric-lines').evaluate(e => e.scrollTop), 0, 'manual scrolling remains until the next line');
-  await page.evaluate(() => qa.emit({ position: 85 }));
-  assert.equal(await page.locator('#lyric-17 span').evaluate(e => getComputedStyle(e).animationName), 'none');
-  await page.waitForFunction(() => {
-    const line = document.querySelector('#lyric-17').getBoundingClientRect(), list = document.querySelector('.lyric-lines').getBoundingClientRect();
-    return Math.abs(line.top + line.height / 2 - list.top - list.height / 2) < 3;
-  });
-  assert.equal(await page.evaluate(() => qa.scrollRequests.at(-1).behavior), 'instant');
-  await page.locator('#lyric-17').click();
-  assert.deepEqual(await page.evaluate(() => qa.pending[0].value), { position: 85, track_id: 'dQw4w9WgXcQ' });
+  await emit(100);
+  await page.clock.runFor(64);
+  const reduced = await scroll();
+  assert.ok(Math.abs(reduced.position - reduced.target) <= 1);
+  const active = page.locator('#lyric-20');
+  assert.equal(await active.locator('span').evaluate(e => getComputedStyle(e).transform), 'none');
+  await page.clock.resume();
+  await active.click();
+  assert.deepEqual(await page.evaluate(() => qa.pending[0].value), { position: 100, track_id: 'dQw4w9WgXcQ' });
   await page.evaluate(() => qa.finish());
 });
 
