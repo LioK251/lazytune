@@ -7,7 +7,7 @@ mod storage;
 #[cfg(target_os = "windows")]
 mod taskbar;
 mod update;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 fn main() {
     let context = tauri::generate_context!();
     #[cfg(debug_assertions)]
@@ -104,10 +104,21 @@ fn main() {
                     }
                 }
                 tauri::WindowEvent::Resized(size) => {
-                    if let Ok(scale) = window.scale_factor() {
-                        let logical = size.to_logical::<u32>(scale);
-                        state.settings.lock().unwrap().window_size =
-                            [logical.width, logical.height];
+                    if let Ok(fullscreen) = window.is_fullscreen() {
+                        if state
+                            .window_fullscreen
+                            .swap(fullscreen, std::sync::atomic::Ordering::Relaxed)
+                            != fullscreen
+                        {
+                            let _ = window.emit_to("main", "window-fullscreen", fullscreen);
+                        }
+                        if !fullscreen {
+                            if let Ok(scale) = window.scale_factor() {
+                                let logical = size.to_logical::<u32>(scale);
+                                state.settings.lock().unwrap().window_size =
+                                    [logical.width, logical.height];
+                            }
+                        }
                     }
                 }
                 _ => {}

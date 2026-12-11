@@ -82,6 +82,7 @@ pub(super) fn LyricsBlock(ui: Ui) -> impl IntoView {
     let follow = StoredValue::new(LyricFollow::default());
     let active = Memo::new(move |_| {
         ui.lyrics.with(|lyrics| {
+            let lyrics = lyrics.as_ref()?;
             active_lyric(
                 &lyrics.lines,
                 ui.playback.with(|p| p.position) - ui.settings.with(|s| s.plugins.lyrics_offset),
@@ -150,14 +151,7 @@ pub(super) fn LyricsBlock(ui: Ui) -> impl IntoView {
     };
     view! {
         <section class="player-block lyrics">
-            <div class="section-heading">
-                <h2>"Lyrics"</h2>
-                <button class="text-button" on:click=move|_|{
-                    ui.lyric_id.set(String::new());
-                    ui.load_lyrics();
-                }>"Refresh"</button>
-            </div>
-            <div class="lyric-lines" node_ref=list tabindex="0" aria-label="Lyrics"
+            <div class="lyric-lines" node_ref=list tabindex="0" role="region" aria-label="Lyrics"
                 on:wheel=move|_|stop_following()
                 on:pointerdown=move|_|stop_following()
                 on:keydown=move|e:web_sys::KeyboardEvent|{
@@ -166,7 +160,7 @@ pub(super) fn LyricsBlock(ui: Ui) -> impl IntoView {
                     }
                 }
             >{move||{
-                let lyrics=ui.lyrics.get();
+                let lyrics=ui.lyrics.get().unwrap_or_default();
                 if lyrics.lines.is_empty() {
                     if lyrics.plain.trim().is_empty() {
                         view!{<p class="lyric-empty">{if lyrics.source.is_empty(){"No lyrics available.".into()}else{lyrics.source}}</p>}.into_any()

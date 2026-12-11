@@ -34,6 +34,7 @@ pub struct AppState {
     pub account: crate::account::State,
     pub preserve_settings: AtomicBool,
     pub tray_available: AtomicBool,
+    pub window_fullscreen: AtomicBool,
 }
 impl AppState {
     pub fn new(directory: PathBuf) -> Result<Self, String> {
@@ -69,6 +70,7 @@ impl AppState {
             account: crate::account::State::default(),
             preserve_settings,
             tray_available: AtomicBool::new(false),
+            window_fullscreen: AtomicBool::new(false),
         })
     }
     pub fn status(&self, id: &str, state: &str, detail: &str) {
@@ -414,7 +416,11 @@ pub fn player_report(window: Webview, app: AppHandle, report: String) -> Result<
     }
     Ok(())
 }
-pub fn persist(app: &AppHandle, mut settings: Settings) -> Result<(), String> {
+fn persist(app: &AppHandle, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+    let s = app.state::<AppState>();
+    let mut current = s.settings.lock().unwrap();
+    let mut settings = current.clone();
+    change(&mut settings);
     if settings.version != 1 {
         return Err("Unsupported settings version".into());
     }
@@ -423,9 +429,6 @@ pub fn persist(app: &AppHandle, mut settings: Settings) -> Result<(), String> {
         PlayerCommand::Volume(volume).validate()?;
     }
     settings.theme.validate()?;
-    let s = app.state::<AppState>();
-    let mut current = s.settings.lock().unwrap();
-    settings.volume = current.volume;
     storage::atomic_json(&s.directory.join("settings.json"), &settings)?;
     *current = settings;
     s.preserve_settings.store(false, Ordering::Relaxed);
@@ -443,14 +446,16 @@ pub fn save_settings(
     close_to_tray: bool,
     sidebar_collapsed: bool,
     auto_video: bool,
+    show_fullscreen_button: bool,
 ) -> Result<(), String> {
     local(&window)?;
-    let mut s = app.state::<AppState>().settings.lock().unwrap().clone();
-    s.plugins = plugins;
-    s.close_to_tray = close_to_tray;
-    s.sidebar_collapsed = sidebar_collapsed;
-    s.auto_video = auto_video;
-    persist(&app, s)
+    persist(&app, |s| {
+        s.plugins = plugins;
+        s.close_to_tray = close_to_tray;
+        s.sidebar_collapsed = sidebar_collapsed;
+        s.auto_video = auto_video;
+        s.show_fullscreen_button = show_fullscreen_button;
+    })
 }
 #[tauri::command]
 pub fn window_action(window: Webview, action: String) -> Result<(), String> {
@@ -462,6 +467,8 @@ pub fn window_action(window: Webview, action: String) -> Result<(), String> {
         "maximize" => window.maximize(),
         "close" => window.close(),
         "drag" => window.start_dragging(),
+        "enter_fullscreen" => window.set_fullscreen(true),
+        "exit_fullscreen" => window.set_fullscreen(false),
         _ => return Err("Unknown window action".into()),
     }
     .map_err(|e| e.to_string())
@@ -517,9 +524,7 @@ pub async fn apply_theme(
     let theme = tauri::async_runtime::spawn_blocking(move || storage::validate_theme(theme))
         .await
         .map_err(|e| e.to_string())??;
-    let mut s = app.state::<AppState>().settings.lock().unwrap().clone();
-    s.theme = theme.clone();
-    persist(&app, s)?;
+    persist(&app, |s| s.theme = theme.clone())?;
     Ok(theme)
 }
 #[tauri::command]
@@ -556,10 +561,8 @@ pub async fn choose_wallpaper(
 #[tauri::command]
 pub fn reset_theme(window: Webview, app: AppHandle) -> Result<ThemePack, String> {
     local(&window)?;
-    let mut s = app.state::<AppState>().settings.lock().unwrap().clone();
-    s.theme = ThemePack::default();
-    let theme = s.theme.clone();
-    persist(&app, s)?;
+    let theme = ThemePack::default();
+    persist(&app, |s| s.theme = theme.clone())?;
     Ok(theme)
 }
 #[tauri::command]

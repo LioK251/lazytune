@@ -5,9 +5,11 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use wasm_bindgen::{prelude::*, JsCast};
 use wasm_bindgen_futures::{spawn_local, JsFuture};
+mod fullscreen;
 mod lyrics;
 mod settings;
 mod slider;
+use fullscreen::{Fullscreen, FullscreenStage};
 use lyrics::LyricsBlock;
 use settings::SettingsView;
 use slider::PlaybackSlider;
@@ -99,6 +101,7 @@ struct Ui {
     track: Memo<lazytune_model::Track>,
     queue: Memo<Vec<lazytune_model::Track>>,
     platform: RwSignal<String>,
+    fullscreen: Fullscreen,
     saving: RwSignal<bool>,
     surface_bounds: RwSignal<Option<(String, SurfaceBounds)>>,
     colors: RwSignal<Vec<String>>,
@@ -113,7 +116,7 @@ struct Ui {
     update_notice: RwSignal<Option<UpdateInfo>>,
     query: RwSignal<String>,
     generation: RwSignal<u64>,
-    lyrics: RwSignal<Lyrics>,
+    lyrics: RwSignal<Option<Lyrics>>,
     lyric_id: RwSignal<String>,
     statuses: RwSignal<Vec<PluginStatus>>,
     draft: RwSignal<ThemePack>,
@@ -168,6 +171,9 @@ impl Ui {
         });
     }
     fn position_player(self) {
+        if self.fullscreen.active.get_untracked() || self.fullscreen.changing.get_untracked() {
+            return;
+        }
         let mode = match self.route.get_untracked().as_str() {
             "video" => "video",
             "signin" => "login",
@@ -346,15 +352,18 @@ impl Ui {
         }
         let id = p.track.id;
         self.lyric_id.set(id.clone());
-        self.lyrics.set(Lyrics::default());
+        self.lyrics.set(None);
         spawn_local(async move {
             match call::<Lyrics>("lyrics", json!({})).await {
-                Ok(l) if self.playback.get_untracked().track.id == id => self.lyrics.set(l),
+                Ok(l) if self.playback.with_untracked(|p| p.track.id == id) => {
+                    self.lyrics.set(Some(l));
+                }
                 Err(e) if self.playback.with_untracked(|p| p.track.id == id) => {
-                    self.lyrics.set(Lyrics {
+                    self.lyric_id.set(String::new());
+                    self.lyrics.set(Some(Lyrics {
                         source: e,
                         ..Lyrics::default()
-                    })
+                    }));
                 }
                 _ => {}
             }
@@ -365,19 +374,20 @@ impl Ui {
             return;
         }
         self.saving.set(true);
-        let (plugins, close_to_tray, sidebar_collapsed, auto_video) =
+        let (plugins, close_to_tray, sidebar_collapsed, auto_video, show_fullscreen_button) =
             self.settings.with_untracked(|s| {
                 (
                     s.plugins.clone(),
                     s.close_to_tray,
                     s.sidebar_collapsed,
                     s.auto_video,
+                    s.show_fullscreen_button,
                 )
             });
         spawn_local(async move {
             if let Err(e) = call::<()>(
                     "save_settings",
-                    json!({"plugins":plugins,"closeToTray":close_to_tray,"sidebarCollapsed":sidebar_collapsed,"autoVideo":auto_video}),
+                    json!({"plugins":plugins,"closeToTray":close_to_tray,"sidebarCollapsed":sidebar_collapsed,"autoVideo":auto_video,"showFullscreenButton":show_fullscreen_button}),
                 )
                 .await {
                 self.notice.set(e);
@@ -391,6 +401,7 @@ impl Ui {
                     || s.close_to_tray != close_to_tray
                     || s.sidebar_collapsed != sidebar_collapsed
                     || s.auto_video != auto_video
+                    || s.show_fullscreen_button != show_fullscreen_button
             }) {
                 self.save_plugins();
             }
@@ -438,7 +449,7 @@ fn theme_style(t: &ThemePack) -> String {
 }
 #[component]
 fn Icon(#[prop(into)] name: String) -> impl IntoView {
-    let path=match name.as_str(){"play"=>"m9 5 11 7-11 7z","pause"=>"M8 5v14M16 5v14","next"=>"m5 5 10 7-10 7zM19 5v14","previous"=>"m19 5-10 7 10 7zM5 5v14","search"=>"M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0","home"=>"m3 10 9-7 9 7v11h-6v-7H9v7H3z","library"=>"M4 4v16M9 4v16M14 4v16m4-15 3 14","heart"=>"M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z","settings"=>"M4 7h16M4 17h16M8 4v6M16 14v6","volume"=>"m3 9 5 0 5-4v14l-5-4H3zM17 8a6 6 0 0 1 0 8M20 5a10 10 0 0 1 0 14","video"=>"M3 5h14v14H3zM17 9l5-3v12l-5-3","plus"=>"M12 5v14M5 12h14","back"=>"m14 6-6 6 6 6","close"=>"m6 6 12 12M6 18 18 6","shuffle"=>"M3 5h3l12 14h3m-4-4 4 4-4 3M3 19h3L18 5h3m-4-3 4 3-4 4","repeat"=>"m17 2 4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3","user"=>"M20 21v-2a7 7 0 0 0-14 0v2M17 7a5 5 0 1 1-10 0 5 5 0 0 1 10 0","music"=>"M9 18V5l12-2v13M9 8l12-2M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0m12-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0",_=>"M5 12h14"};
+    let path=match name.as_str(){"play"=>"m9 5 11 7-11 7z","pause"=>"M8 5v14M16 5v14","next"=>"m5 5 10 7-10 7zM19 5v14","previous"=>"m19 5-10 7 10 7zM5 5v14","search"=>"M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0","home"=>"m3 10 9-7 9 7v11h-6v-7H9v7H3z","library"=>"M4 4v16M9 4v16M14 4v16m4-15 3 14","heart"=>"M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z","settings"=>"M4 7h16M4 17h16M8 4v6M16 14v6","volume"=>"m3 9 5 0 5-4v14l-5-4H3zM17 8a6 6 0 0 1 0 8M20 5a10 10 0 0 1 0 14","video"=>"M3 5h14v14H3zM17 9l5-3v12l-5-3","fullscreen"=>"M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5","fullscreen-exit"=>"M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5","plus"=>"M12 5v14M5 12h14","back"=>"m14 6-6 6 6 6","close"=>"m6 6 12 12M6 18 18 6","shuffle"=>"M3 5h3l12 14h3m-4-4 4 4-4 3M3 19h3L18 5h3m-4-3 4 3-4 4","repeat"=>"m17 2 4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3","user"=>"M20 21v-2a7 7 0 0 0-14 0v2M17 7a5 5 0 1 1-10 0 5 5 0 0 1 10 0","music"=>"M9 18V5l12-2v13M9 8l12-2M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0m12-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0",_=>"M5 12h14"};
     view! {<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d=path/></svg>}
 }
 #[component]
@@ -471,6 +482,7 @@ fn App() -> impl IntoView {
         track: Memo::new(move |_| playback.with(|p| p.track.clone())),
         queue: Memo::new(move |_| playback.with(|p| p.queue.clone())),
         platform: RwSignal::new(String::new()),
+        fullscreen: Fullscreen::new(),
         saving: RwSignal::new(false),
         surface_bounds: RwSignal::new(None),
         colors: RwSignal::new(vec![]),
@@ -485,7 +497,7 @@ fn App() -> impl IntoView {
         update_notice: RwSignal::new(None),
         query: RwSignal::new(String::new()),
         generation: RwSignal::new(0),
-        lyrics: RwSignal::new(Lyrics::default()),
+        lyrics: RwSignal::new(None),
         lyric_id: RwSignal::new(String::new()),
         statuses: RwSignal::new(vec![]),
         draft: RwSignal::new(ThemePack::default()),
@@ -498,6 +510,17 @@ fn App() -> impl IntoView {
         history: RwSignal::new(vec![]),
     };
     let dialog = NodeRef::<html::Dialog>::new();
+    let keyboard = window_event_listener(leptos::ev::keydown, move |event| {
+        if ui.fullscreen.active.get_untracked() {
+            if event.key() == "Escape" {
+                event.prevent_default();
+                ui.fullscreen.set(ui, false);
+            } else {
+                ui.fullscreen.reveal();
+            }
+        }
+    });
+    on_cleanup(move || keyboard.remove());
     Effect::new(move || {
         let notice = ui.notice.get();
         if !notice.is_empty() {
@@ -549,7 +572,12 @@ fn App() -> impl IntoView {
         })
     });
     let background = Memo::new(move |_| {
-        match ui.route.get().as_str() {
+        let route = if ui.fullscreen.active.get() {
+            "player".into()
+        } else {
+            ui.route.get()
+        };
+        match route.as_str() {
             "browse" => {
                 let source = ui.browse_artwork.get();
                 if !source.is_empty() {
@@ -641,7 +669,13 @@ fn App() -> impl IntoView {
                     ui.load(CatalogRequest::Home, false);
                 }
             }
-            if (id_changed || metadata_ready) && ui.route.get_untracked() == "player" {
+            if id_changed {
+                ui.lyrics.set(None);
+                ui.lyric_id.set(String::new());
+            }
+            if (id_changed || metadata_ready)
+                && (ui.route.get_untracked() == "player" || ui.fullscreen.active.get_untracked())
+            {
                 ui.load_lyrics();
             }
         })
@@ -650,6 +684,12 @@ fn App() -> impl IntoView {
             ui.error.set(e)
         }
         let _ = listen::<String>("notice", move |n| ui.notice.set(n)).await;
+        let _ = listen::<bool>("window-fullscreen", move |active| {
+            if !active && ui.fullscreen.active.get_untracked() {
+                ui.fullscreen.apply(ui, false);
+            }
+        })
+        .await;
         spawn_local(async move {
             if let Ok(update) = call::<Option<UpdateInfo>>("check_update", json!({})).await {
                 ui.update_notice.set(update);
@@ -666,7 +706,7 @@ fn App() -> impl IntoView {
             Duration::from_secs(5),
         );
     });
-    view! {<div class="app" class:macos=move||ui.platform.with(|p|p=="macos") class:glassy-player=move||ui.settings.with(|s|s.theme.glassy_player) class:song-colors=move||ui.settings.with(|s|s.theme.song_colors)&&ui.colors.with(|c|c.len()==4) style=move||{
+    view! {<div class="app" class:player-fullscreen=move||ui.fullscreen.active.get() class:fullscreen-controls-visible=move||ui.fullscreen.controls_visible.get() on:pointermove=move|_|ui.fullscreen.reveal() class:macos=move||ui.platform.with(|p|p=="macos") class:glassy-player=move||ui.settings.with(|s|s.theme.glassy_player) class:song-colors=move||ui.settings.with(|s|s.theme.song_colors)&&ui.colors.with(|c|c.len()==4) style=move||{
         let mut style=ui.preview.with(|p|p.as_ref().map(theme_style).unwrap_or_else(||ui.settings.with(|s|theme_style(&s.theme))));
         ui.colors.with(|c|{if c.len()==4&&ui.settings.with(|s|s.theme.song_colors){style.push_str(&format!(";--song-a:{};--song-b:{};--song-c:{};--accent:{};--bg:#171717;--surface:#222222;--text:#DDDDDD;--muted:#BBBBBB",c[0],c[1],c[2],c[3]));}});
         style
@@ -694,7 +734,7 @@ fn App() -> impl IntoView {
         <nav aria-label="Main navigation"><Nav ui route="home" label="Discover" icon="home"/><Nav ui route="library" label="Library" icon="library"/><Nav ui route="liked" label="Liked Music" icon="heart"/><Nav ui route="player" label="Now Playing" icon="music"/></nav>
         <div class="sidebar-bottom"><button class="account" class:active=move||matches!(ui.route.get().as_str(),"account"|"signin") aria-label="Account" title="Account" on:click=move|_|ui.show_player("login")><Icon name="user"/><span>"Account"</span></button><Nav ui route="settings" label="Settings" icon="settings"/></div>
       </aside><div class="workspace">
-        <main id="content" tabindex="-1" class:embedded=move||matches!(ui.route.get().as_str(),"video"|"signin")>{move||match ui.route.get().as_str(){"settings"=>view!{<SettingsView ui/>}.into_any(),"player"=>view!{<PlayerView ui/>}.into_any(),"video"|"signin"=>view!{<EmbeddedPlayer ui/>}.into_any(),"account"=>view!{<AccountView ui/>}.into_any(),_=>view!{<CatalogView ui/>}.into_any()}}</main>
+        <main id="content" tabindex="-1" class:embedded=move||!ui.fullscreen.active.get()&&matches!(ui.route.get().as_str(),"video"|"signin")>{move||if ui.fullscreen.active.get(){view!{<FullscreenStage ui/>}.into_any()}else{match ui.route.get().as_str(){"settings"=>view!{<SettingsView ui/>}.into_any(),"player"=>view!{<PlayerView ui/>}.into_any(),"video"|"signin"=>view!{<EmbeddedPlayer ui/>}.into_any(),"account"=>view!{<AccountView ui/>}.into_any(),_=>view!{<CatalogView ui/>}.into_any()}}}</main>
       </div></div><Transport ui/>
       <Show when=move||!ui.notice.get().is_empty()><div class="toast" role="status"><span>{move||ui.notice.get()}</span><Show when=move||ui.notice.with(|n|n.contains("Skipped a SponsorBlock"))><button class="text-button" on:click=move|_|spawn_local(async move{ui.message(call::<()>("undo_skip",json!({})).await);})>"Undo"</button></Show><button class="icon-button" aria-label="Dismiss notification" on:click=move|_|ui.notice.set(String::new())><Icon name="close"/></button></div></Show>
       <Show when=move||ui.notice.get().is_empty()&&ui.update_notice.with(Option::is_some)>{move||ui.update_notice.get().map(|update|view!{<UpdateNotice ui update/>})}</Show>
@@ -864,7 +904,29 @@ fn Transport(ui: Ui) -> impl IntoView {
       <button class="icon-button subtle" aria-label="Cycle repeat mode" on:click=move|_|ui.command(PlayerCommand::Repeat)><Icon name="repeat"/></button>
     </div>
     <div class="timeline"><time>{move||time(ui.playback.with(|p|p.position))}</time><PlaybackSlider ui seek=true/><time>{move||time(ui.playback.with(|p|p.duration))}</time></div></div>
-    <div class="transport-extra"><button class="icon-button" class:liked=move||ui.playback.with(|p|p.liked) aria-label="Like or unlike track" on:click=move|_|ui.command(PlayerCommand::Like(!ui.playback.get_untracked().liked))><Icon name="heart"/></button><button class="icon-button video-toggle" class:active=move||ui.route.get()=="video" aria-label="Toggle video" aria-pressed=move||(ui.route.get()=="video").to_string() title=move||if ui.route.get()=="video"{"Hide video"}else{"Show video"} on:click=move|_|{if ui.route.get_untracked()=="video"{ui.navigate("player")}else{ui.show_player("video")}}><Icon name="video"/></button><button class="icon-button volume-toggle" class:muted=move||ui.playback.with(|p|p.muted) aria-label=move||if ui.playback.with(|p|p.muted){"Unmute"}else{"Mute"} aria-pressed=move||ui.playback.with(|p|p.muted).to_string() title=move||if ui.playback.with(|p|p.muted){"Unmute"}else{"Mute"} on:click=move|_|ui.command(PlayerCommand::Mute)><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 9 5 0 5-4v14l-5-4H3z"/><g class="sound-waves"><path d="M17 8a6 6 0 0 1 0 8M20 5a10 10 0 0 1 0 14"/></g><path class="mute-slash" pathLength="1" d="m17 9 5 6m0-6-5 6"/></svg></button><PlaybackSlider ui seek=false/></div></footer>}
+    <div class="transport-extra">
+      <button class="icon-button like-toggle" class:liked=move||ui.playback.with(|p|p.liked) aria-label="Like or unlike track"
+          aria-pressed=move||ui.playback.with(|p|p.liked).to_string()
+          title=move||if ui.playback.with(|p|p.liked){"Unlike track"}else{"Like track"}
+          on:click=move|_|ui.command(PlayerCommand::Like(!ui.playback.get_untracked().liked))><Icon name="heart"/></button>
+      <button class="icon-button video-toggle" class:active=move||ui.route.get()=="video" aria-label="Toggle video" aria-pressed=move||(ui.route.get()=="video").to_string() title=move||if ui.route.get()=="video"{"Hide video"}else{"Show video"} on:click=move|_|{if ui.route.get_untracked()=="video"{ui.navigate("player")}else{ui.show_player("video")}}><Icon name="video"/></button>
+      <button class="icon-button volume-toggle" aria-label=move||if ui.playback.with(|p|p.muted){"Unmute"}else{"Mute"} aria-pressed=move||ui.playback.with(|p|p.muted).to_string() title=move||if ui.playback.with(|p|p.muted){"Unmute"}else{"Mute"} on:click=move|_|ui.command(PlayerCommand::Mute)>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m3 9 5 0 5-4v14l-5-4H3z"/>
+          <path d=move||if ui.playback.with(|p|p.muted){"m17 9 5 6m0-6-5 6"}else{"M17 8a6 6 0 0 1 0 8M20 5a10 10 0 0 1 0 14"}/>
+        </svg>
+      </button>
+      <PlaybackSlider ui seek=false/>
+      <Show when=move||ui.fullscreen.active.get()||ui.settings.with(|s|s.show_fullscreen_button)>
+        <button id="fullscreen-trigger" class="icon-button fullscreen-toggle"
+            aria-label=move||if ui.fullscreen.active.get(){"Exit fullscreen"}else{"Enter fullscreen"}
+            title=move||if ui.fullscreen.active.get(){"Exit fullscreen (Esc)"}else{"Enter fullscreen"}
+            disabled=move||ui.fullscreen.changing.get()||(!ui.fullscreen.active.get()&&(ui.track.with(|t|t.id.is_empty())||ui.route.get()=="signin"))
+            on:click=move|_|ui.fullscreen.set(ui,!ui.fullscreen.active.get_untracked())>
+          {move||view!{<Icon name=if ui.fullscreen.active.get(){"fullscreen-exit"}else{"fullscreen"}/>}}
+        </button>
+      </Show>
+    </div></footer>}
 }
 #[component]
 fn EmbeddedPlayer(ui: Ui) -> impl IntoView {

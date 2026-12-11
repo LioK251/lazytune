@@ -240,6 +240,7 @@ pub struct Settings {
     pub close_to_tray: bool,
     pub sidebar_collapsed: bool,
     pub auto_video: bool,
+    pub show_fullscreen_button: bool,
     pub volume: Option<f64>,
     pub plugins: PluginSettings,
     pub theme: ThemePack,
@@ -252,6 +253,7 @@ impl Default for Settings {
             close_to_tray: true,
             sidebar_collapsed: false,
             auto_video: false,
+            show_fullscreen_button: true,
             volume: None,
             plugins: PluginSettings::default(),
             theme: ThemePack::default(),
@@ -353,11 +355,13 @@ mod tests {
     #[test]
     fn new_profiles_enable_requested_defaults_and_preserve_saved_opt_outs() {
         let mut settings: Settings = serde_json::from_str("{}").unwrap();
+        assert!(settings.show_fullscreen_button);
         assert!(settings.theme.song_colors);
         assert!(settings.theme.artwork_colors);
         assert!(settings.theme.glassy_player);
         assert!(settings.plugins.discord);
         assert!(settings.plugins.adblock);
+        settings.show_fullscreen_button = false;
         settings.theme.song_colors = false;
         settings.theme.artwork_colors = false;
         settings.theme.glassy_player = false;

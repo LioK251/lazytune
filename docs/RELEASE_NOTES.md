@@ -1,11 +1,9 @@
-LazyTune 0.1.4 brings animated lyrics, artwork backgrounds across the app, and quicker access to an artist's top songs.
+LazyTune 0.1.5 adds fullscreen Now Playing with synchronized lyrics and controls that fade when idle.
 
-- Timed lyrics brighten on cue, then ease into heavier type with a soft glow. The lyric list glides between lines and yields to manual scrolling. Playback updates more frequently, and Now Playing keeps the provider label out of the lyric view.
-- The current album artwork can appear behind any page and crossfades when the song changes. Dedicated page artwork and custom Now Playing wallpaper take priority.
-- **Play** sits beside **Follow** and starts the artist's top songs in order when YouTube Music supplies a top-songs playlist.
-- Now Playing gives the cover more room and brings the lyrics closer. In narrow windows, the title and artist sit beside the cover.
-- On macOS, the native window controls share one toolbar row with navigation and search.
-- The desktop app appears as **LazyTune** in the title, tray, and application bundle.
+- Enter fullscreen from the button beside the volume slider. Move the pointer or press a key to reveal the controls, and press Esc to return to your previous view.
+- In **Settings → Appearance**, the fullscreen button, album artwork backgrounds, colors from artwork, and glassy playback bar are enabled by default. Saved preferences are preserved.
+- The timed lyric panel lines up with the artwork. Fullscreen centers the cover and song details when synced lyrics are unavailable. Untimed lyrics remain readable in windowed Now Playing.
+- Like, Video, Mute, and Fullscreen use the same hover and focus styling as the other icon buttons.
 
 ### Installation
 
@@ -23,4 +21,4 @@ YouTube Music availability, account restrictions, and subscription rules still a
 
 ### Verification and known limitations
 
-Windows startup was checked with an isolated app profile. Automated checks cover lyric timing, artwork crossfades, and artist playback. Live lyric synchronization, native macOS window behavior, and Linux package upgrades require runtime checks.
+Automated checks cover fullscreen controls, lyric layout and timing, artwork crossfades, and artist playback. Live lyric synchronization, native macOS window behavior, and Linux package upgrades require runtime checks.

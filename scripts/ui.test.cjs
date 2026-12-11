@@ -32,6 +32,7 @@ async function app(t, options = {}) {
     window.qa = {
       playback, pending, commands: [],
       emit(patch) { Object.assign(playback, patch); listeners.playback?.({ payload: structuredClone(playback) }); },
+      fullscreen(active) { listeners['window-fullscreen']?.({payload: active}); },
       finish(error = false) { const p = pending.shift(); error ? p.reject('Player unavailable') : p.resolve(null); },
     };
     window.__TAURI__ = {
@@ -403,7 +404,6 @@ test('video uses one highlighted toggle, including in a narrow window', async t 
   const toggle = page.getByRole('button', { name: 'Toggle video', exact: true });
   await toggle.click();
   assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
-  assert.equal(await toggle.evaluate(e => getComputedStyle(e).backgroundColor), 'rgba(0, 0, 0, 0)');
   assert.equal(await toggle.locator('svg').evaluate(e => getComputedStyle(e).fill), 'rgb(221, 221, 221)');
   assert.equal(await page.locator('.embedded-page .page-heading').count(), 0);
   assert.equal(await page.locator('#player-surface').count(), 1);
@@ -427,6 +427,219 @@ test('add to queue stays transparent and still queues the track', async t => {
   assert.equal(await page.getByRole('heading', { name: 'Discover', exact: true }).count(), 1);
 });
 
+test('the fullscreen control follows volume and its Appearance preference is saved', async t => {
+  const page = await app(t);
+  const enter = page.getByRole('button', { name: 'Enter fullscreen' });
+  for (const width of [1280, 640]) {
+    await page.setViewportSize({ width, height: 680 });
+    const volume = await page.getByRole('slider', { name: 'Volume' }).boundingBox();
+    const fullscreen = await enter.boundingBox();
+    assert.ok(fullscreen && volume.x + volume.width <= fullscreen.x);
+  }
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Application' }).click();
+  const setting = page.getByRole('checkbox', { name: /^Show fullscreen button/ });
+  assert.equal(await setting.count(), 0);
+  await page.getByRole('tab', { name: 'Appearance' }).click();
+  assert.ok(await setting.isChecked(), 'older settings default to showing the control');
+  await setting.uncheck();
+  await enter.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => qa.savedSettings?.showFullscreenButton === false);
+  const saved = await app(t, { settings: { show_fullscreen_button: false } });
+  assert.equal(await saved.getByRole('button', { name: 'Enter fullscreen' }).count(), 0);
+  await saved.getByRole('button', { name: 'Settings', exact: true }).click();
+  assert.equal(await saved.getByRole('checkbox', { name: /^Show fullscreen button/ }).isChecked(), false);
+  await setting.check();
+  await enter.waitFor({ state: 'visible' });
+  await page.waitForFunction(() => qa.savedSettings?.showFullscreenButton === true);
+});
+
+test('fullscreen keeps playback, updates lyrics, and restores the embedded video view', async t => {
+  const page = await app(t);
+  await page.getByRole('button', { name: 'Toggle video' }).click();
+  await page.waitForFunction(() => qa.commands.some(c => c.command === 'show_player' && c.args.mode === 'video'));
+  await page.getByRole('button', { name: 'Enter fullscreen' }).click();
+  const stage = page.getByRole('region', { name: 'Fullscreen Now Playing' });
+  await stage.getByRole('heading', { name: 'Track', exact: true }).waitFor();
+  await stage.locator('#lyric-20.active').waitFor();
+  const received = await page.evaluate(() => {
+    const enter = qa.commands.findIndex(c => c.args.action === 'enter_fullscreen');
+    return { enter, park: qa.commands.findLastIndex((c, i) => i < enter && c.command === 'show_player' && c.args.mode === 'audio') };
+  });
+  assert.ok(received.park >= 0 && received.park < received.enter);
+  assert.equal(await page.locator('#player-surface').count(), 0);
+  assert.equal(await page.getByRole('textbox', { name: 'Search music' }).isVisible(), false);
+  assert.equal(await stage.getByRole('button', { name: 'Refresh', exact: true }).count(), 0);
+  assert.equal(await stage.getByRole('heading', { name: 'Lyrics', exact: true }).count(), 0);
+  const lyricCalls = await page.evaluate(() => qa.commands.filter(c => c.command === 'lyrics').length);
+  await page.evaluate(() => qa.emit({ track: {...qa.playback.track, id: 'xsdTzjogYBM', title: 'Next track'}, position: 5 }));
+  await stage.getByRole('heading', { name: 'Next track', exact: true }).waitFor();
+  await stage.locator('#lyric-1.active').waitFor();
+  assert.equal(await page.evaluate(() => qa.commands.filter(c => c.command === 'lyrics').length), lyricCalls + 1);
+  for (const width of [1280, 640]) {
+    await page.setViewportSize({ width, height: 720 });
+    const art = await stage.locator('.fullscreen-track>.cover').boundingBox();
+    const lyrics = await stage.getByRole('region', { name: 'Lyrics' }).boundingBox();
+    assert.ok(width > 760 ? lyrics.x >= art.x + art.width : lyrics.y >= art.y + art.height);
+    if (width > 760) assert.ok(Math.abs(lyrics.y - art.y) < 2);
+  }
+  await page.keyboard.press('Escape');
+  await stage.waitFor({ state: 'detached' });
+  await page.locator('#player-surface').waitFor();
+  await page.waitForFunction(() => {
+    const exit = qa.commands.findIndex(c => c.args.action === 'exit_fullscreen');
+    return exit >= 0 && qa.commands.some((c, i) => i > exit && c.command === 'show_player' && c.args.mode === 'video');
+  });
+  assert.equal(await page.evaluate(() => qa.pending.length), 0);
+});
+
+test('fullscreen waits for the lyric result and glides the artwork to center for untimed lyrics', async t => {
+  const page = await app(t, { reducedMotion: 'no-preference' });
+  await page.getByRole('button', { name: 'Now Playing', exact: true }).click();
+  await page.locator('#lyric-20.active').waitFor();
+  await page.getByRole('button', { name: 'Enter fullscreen' }).click();
+  const stage = page.getByRole('region', { name: 'Fullscreen Now Playing' });
+  await stage.locator('#lyric-20.active').waitFor();
+  const track = stage.locator('.fullscreen-track');
+  const initial = await track.boundingBox();
+  await page.evaluate(() => {
+    const invoke = __TAURI__.core.invoke;
+    __TAURI__.core.invoke = (command, args) => command === 'lyrics'
+      ? new Promise(resolve => { qa.finishLyrics = resolve; }) : invoke(command, args);
+    qa.emit({ track: { ...qa.playback.track, id: 'xsdTzjogYBM', title: 'Untimed track' } });
+  });
+  await page.waitForFunction(() => !!qa.finishLyrics);
+  assert.equal(await stage.getByRole('region', { name: 'Lyrics' }).count(), 0);
+  assert.equal((await track.boundingBox()).x, initial.x);
+
+  await track.evaluate(el => {
+    el.addEventListener('transitionrun', () => {
+      qa.glide = el.getAnimations().find(animation => animation.transitionProperty === 'translate');
+      qa.glide.pause();
+      qa.glide.currentTime = 110;
+    }, { once: true });
+    qa.finishLyrics({ lines: [], plain: 'First verse without timestamps', source: 'Test' });
+  });
+  await page.waitForFunction(() => !!qa.glide);
+  assert.equal(await page.evaluate(() => qa.glide.effect.getTiming().duration), 220);
+  const middle = await track.boundingBox();
+  await page.evaluate(() => qa.glide.finish());
+  const centered = await track.boundingBox();
+  assert.ok(initial.x < middle.x && middle.x < centered.x);
+  assert.ok(Math.abs(centered.x + centered.width / 2 - 640) < 2);
+  assert.equal(await stage.getByRole('region', { name: 'Lyrics' }).count(), 0);
+  await page.keyboard.press('Escape');
+  await page.getByRole('region', { name: 'Lyrics' }).getByText('First verse without timestamps').waitFor();
+});
+
+test('a compact fullscreen stays centered for missing lyrics and discards stale timed lyrics', async t => {
+  const page = await app(t);
+  await page.setViewportSize({ width: 640, height: 720 });
+  await page.evaluate(() => {
+    qa.lyricRequests = {};
+    const invoke = __TAURI__.core.invoke;
+    __TAURI__.core.invoke = (command, args) => command === 'lyrics'
+      ? new Promise(resolve => { qa.lyricRequests[qa.playback.track.id] = resolve; })
+      : invoke(command, args);
+  });
+  await page.getByRole('button', { name: 'Enter fullscreen' }).click();
+  const stage = page.getByRole('region', { name: 'Fullscreen Now Playing' });
+  const track = stage.locator('.fullscreen-track');
+  const request = id => page.waitForFunction(id => !!qa.lyricRequests[id], id);
+  await request('dQw4w9WgXcQ');
+  const pending = await track.boundingBox();
+  assert.ok(Math.abs(pending.x + pending.width / 2 - 320) < 2);
+  assert.ok(pending.y > 150);
+  await page.evaluate(() => {
+    qa.lyricRequests.dQw4w9WgXcQ({ lines: [{time: 0, text: 'Synced first track'}], plain: '', source: 'Test' });
+  });
+  await stage.getByRole('button', { name: 'Synced first track' }).waitFor();
+  const paired = await track.boundingBox();
+  assert.ok(paired.y < pending.y);
+  assert.equal(await stage.evaluate(el => getComputedStyle(el).transitionDuration), '0s');
+
+  for (const id of ['xsdTzjogYBM', 'aqz-KE-bpKQ']) {
+    await page.evaluate(id => qa.emit({ track: { ...qa.playback.track, id } }), id);
+    await request(id);
+    assert.equal((await track.boundingBox()).y, paired.y);
+  }
+  await page.evaluate(() => {
+    qa.lyricRequests['aqz-KE-bpKQ']({ lines: [], plain: '', source: 'No lyrics found for this track' });
+    qa.lyricRequests.xsdTzjogYBM({ lines: [{time: 0, text: 'Stale lyrics'}], plain: '', source: 'Test' });
+  });
+  await stage.locator('.fullscreen-track').evaluate(el => new Promise(resolve => requestAnimationFrame(() => resolve(el.offsetTop))));
+  assert.deepEqual(await track.boundingBox(), pending);
+  assert.equal(await stage.getByRole('region', { name: 'Lyrics' }).count(), 0);
+  assert.equal(await stage.getByText('No lyrics found for this track').count(), 0);
+});
+
+test('fullscreen controls hide while idle, reveal on input and respond to native exit', async t => {
+  const page = await app(t);
+  await page.getByRole('button', { name: 'Enter fullscreen' }).click();
+  const footer = page.getByRole('contentinfo', { name: 'Playback controls' });
+  await page.getByRole('region', { name: 'Fullscreen Now Playing' }).waitFor();
+  const time = new Date('2026-12-11T00:00:00Z');
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(+time + 1000));
+  await page.mouse.move(510, 100);
+  const opacity = () => footer.evaluate(el => getComputedStyle(el).opacity);
+  assert.equal(await opacity(), '1');
+  await page.clock.runFor(2400);
+  assert.equal(await opacity(), '1');
+  await page.clock.runFor(150);
+  assert.equal(await opacity(), '0');
+  await page.mouse.move(600, 140);
+  assert.equal(await opacity(), '1');
+  await page.clock.runFor(2600);
+  assert.equal(await opacity(), '0');
+  await page.keyboard.press('Tab');
+  assert.equal(await opacity(), '1');
+  await page.evaluate(() => { qa.fullscreen(true); qa.fullscreen(false); });
+  await page.getByRole('region', { name: 'Fullscreen Now Playing' }).waitFor({state: 'detached'});
+  await page.clock.runFor(40);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'fullscreen-trigger');
+});
+
+test('player fullscreen failures keep the current screen and windowed controls', async t => {
+  const page = await app(t);
+  await page.evaluate(() => {
+    const invoke = __TAURI__.core.invoke;
+    __TAURI__.core.invoke = (command, args) => command === 'window_action' && args.action === 'enter_fullscreen'
+      ? Promise.reject('Fullscreen is unavailable')
+      : invoke(command, args);
+  });
+  const enter = page.getByRole('button', { name: 'Enter fullscreen' });
+  await enter.click();
+  await page.getByRole('status').getByText('Fullscreen is unavailable').waitFor();
+  assert.equal(await page.getByRole('region', { name: 'Fullscreen Now Playing' }).count(), 0);
+  assert.ok(await enter.isEnabled());
+});
+
+test('reopening the lyric view retries a failed request without a refresh control', async t => {
+  const page = await app(t);
+  await page.evaluate(() => {
+    const invoke = __TAURI__.core.invoke;
+    let failed = false;
+    __TAURI__.core.invoke = (command, args) => {
+      if (command === 'lyrics' && !failed) {
+        failed = true;
+        return Promise.reject('Could not load lyrics');
+      }
+      return invoke(command, args);
+    };
+  });
+  await page.getByRole('button', { name: 'Enter fullscreen' }).click();
+  const stage = page.getByRole('region', { name: 'Fullscreen Now Playing' });
+  await stage.locator('.fullscreen-track').waitFor();
+  assert.equal(await stage.getByText('Could not load lyrics').count(), 0);
+  assert.equal(await stage.getByRole('region', { name: 'Lyrics' }).count(), 0);
+  await page.keyboard.press('Escape');
+  await stage.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Enter fullscreen' }).click();
+  await stage.locator('#lyric-20.active').waitFor();
+  assert.equal(await stage.getByRole('button', { name: 'Refresh', exact: true }).count(), 0);
+});
+
 test('the cover and lyrics stay close together without overlap from long queue titles', async t => {
   const page = await app(t);
   await page.evaluate(() => qa.emit({ queue: [{ ...qa.playback.track, title: 'it was the middle of October and we were young again' }] }));
@@ -446,13 +659,15 @@ test('the cover and lyrics stay close together without overlap from long queue t
 test('lyrics match the cover and metadata height as the window and title change', async t => {
   const page = await app(t);
   await page.getByRole('button', { name: 'Now Playing', exact: true }).click();
+  assert.equal(await page.getByRole('heading', { name: 'Lyrics', exact: true }).count(), 0);
+  await page.getByRole('region', { name: 'Lyrics' }).waitFor();
   for (const width of [1280, 1024]) {
     await page.setViewportSize({ width, height: 820 });
     await page.evaluate(() => qa.emit({ track: { ...qa.playback.track, title: 'A longer song title that wraps onto another line in a narrow player' } }));
     const sizes = await page.evaluate(() => {
       const art = document.querySelector('.now-artwork').getBoundingClientRect();
-      const lyrics = document.querySelector('.lyrics').getBoundingClientRect();
       const lines = document.querySelector('.lyric-lines');
+      const lyrics = lines.getBoundingClientRect();
       return { art: art.height, lyrics: lyrics.height, topDifference: Math.abs(art.top - lyrics.top), scrollable: lines.scrollHeight > lines.clientHeight };
     });
     assert.ok(Math.abs(sizes.art - sizes.lyrics) < 2, JSON.stringify(sizes));
@@ -466,6 +681,7 @@ test('lyrics emphasize the active line immediately and let the type settle gradu
   await page.evaluate(() => qa.emit({ position: 0 }));
   await page.getByRole('button', { name: 'Now Playing', exact: true }).click();
   await page.locator('#lyric-0.active').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Refresh', exact: true }).count(), 0);
   assert.equal(await page.locator('.lyric-source').count(), 0);
   const gap = await page.evaluate(() => document.querySelector('#lyric-0').getBoundingClientRect().top - document.querySelector('.lyric-lines').getBoundingClientRect().top);
   assert.ok(gap >= 0 && gap <= 16, `lyrics top gap was ${gap}px`);
@@ -575,18 +791,60 @@ test('untimed lyrics preserve verses and stay readable in a compact window', asy
   assert.equal(await page.locator('.lyrics').getByText('LRCLIB', { exact: true }).count(), 0);
 });
 
-test('mute animates the speaker state and unmutes using the same button', async t => {
+test('mute switches the speaker glyph and unmutes using the same button', async t => {
   const page = await app(t);
-  await page.getByRole('button', { name: 'Mute', exact: true }).click();
+  const unmuted = page.getByRole('button', { name: 'Mute', exact: true });
+  const waves = await unmuted.locator('path').last().getAttribute('d');
+  await unmuted.click();
   assert.equal(await page.evaluate(() => qa.pending[0].type), 'mute');
   await page.evaluate(() => { qa.emit({ muted: true }); qa.finish(); });
   const mute = page.getByRole('button', { name: 'Unmute', exact: true });
   assert.equal(await mute.getAttribute('aria-pressed'), 'true');
-  assert.equal(await mute.locator('.sound-waves').evaluate(e => getComputedStyle(e).opacity), '0');
-  assert.equal(await mute.locator('.mute-slash').evaluate(e => getComputedStyle(e).strokeDashoffset), '0px');
+  assert.notEqual(await mute.locator('path').last().getAttribute('d'), waves);
   await mute.click();
   await page.evaluate(() => { qa.emit({ muted: false }); qa.finish(); });
-  assert.equal(await page.getByRole('button', { name: 'Mute', exact: true }).getAttribute('aria-pressed'), 'false');
+  assert.equal(await unmuted.getAttribute('aria-pressed'), 'false');
+  assert.equal(await unmuted.locator('path').last().getAttribute('d'), waves);
+});
+
+test('like, mute, video and fullscreen share standard hover, focus and press styles', async t => {
+  const page = await app(t, { reducedMotion: 'no-preference' });
+  const style = button => button.evaluate(el => {
+    getComputedStyle(el).backgroundColor;
+    for (const animation of el.getAnimations()) animation.finish();
+    const { backgroundColor, color, outlineWidth, outlineStyle } = getComputedStyle(el);
+    const { transform, translate, scale } = getComputedStyle(el.querySelector('svg'));
+    return { backgroundColor, color, outlineWidth, outlineStyle, transform, translate, scale };
+  });
+  const standard = page.getByRole('button', { name: 'Previous track' });
+  await standard.hover();
+  const hover = await style(standard);
+  assert.notEqual(hover.backgroundColor, 'rgba(0, 0, 0, 0)');
+  for (const name of ['Toggle video', 'Mute', 'Enter fullscreen', 'Like or unlike track']) {
+    const button = page.getByRole('button', { name, exact: true });
+    await button.hover();
+    assert.deepEqual(await style(button), hover);
+    await page.mouse.down();
+    assert.deepEqual(await style(button), hover);
+    await page.mouse.move(600, 150);
+    await page.mouse.up();
+  }
+  await page.keyboard.press('Tab');
+  await standard.focus();
+  const focus = await style(standard);
+  assert.equal(focus.outlineStyle, 'solid');
+  for (const name of ['Toggle video', 'Mute', 'Enter fullscreen', 'Like or unlike track']) {
+    const button = page.getByRole('button', { name, exact: true });
+    await button.focus();
+    assert.deepEqual(await style(button), focus);
+  }
+  const like = page.getByRole('button', { name: 'Like or unlike track' });
+  await like.click();
+  assert.equal(await like.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(await page.evaluate(() => qa.pending.map(({type, value}) => ({type, value}))), [{type:'like', value:true}]);
+  await page.evaluate(() => { qa.finish(); qa.emit({ liked: true }); });
+  assert.equal(await like.getAttribute('aria-pressed'), 'true');
+  assert.equal(await like.locator('svg').evaluate(e => getComputedStyle(e).fill), 'rgb(221, 221, 221)');
 });
 
 test('glassy playback bar defaults on and its appearance setting saves automatically', async t => {
