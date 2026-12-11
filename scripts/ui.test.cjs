@@ -904,6 +904,7 @@ test('playlist and album play overlays start playback without opening the collec
   const page = await app(t);
   await page.setViewportSize({width: 800, height: 600});
   await page.getByRole('button', { name: 'Discover', exact: true }).click();
+  await page.getByRole('button', { name: 'Play album', exact: true }).first().waitFor();
   const playInsets = await page.locator('.music-card:has(.card-play)').evaluateAll(cards => cards.map(card => {
     const cover = card.querySelector('.cover').getBoundingClientRect();
     const play = card.querySelector('.card-play').getBoundingClientRect();
@@ -989,17 +990,17 @@ test('dropdowns are readable and only content or inputs allow text selection', a
   await card.evaluate(e => { const range=document.createRange();range.selectNodeContents(e.querySelector('strong'));const selection=getSelection();selection.removeAllRanges();selection.addRange(range);e.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1})); });
   assert.equal(await page.getByRole('heading', { name: 'Discover', exact: true }).count(), 1, 'selecting a card title should not open it');
   await page.locator('.card-open').filter({ hasText: /^AlbumArtist$/ }).first().click();
-  assert.equal(await page.getByRole('heading', { name: 'Album', exact: true }).count(), 1, 'an old selection must not block other cards');
+  await page.getByRole('heading', { name: 'Album', exact: true }).waitFor();
 });
 
 test('the current artist opens their page from Now Playing and the bottom bar', async t => {
   const page = await app(t);
   await page.getByRole('button', { name: 'Now Playing', exact: true }).click();
   await page.locator('.now-artwork .artist-link').click();
-  assert.equal(await page.getByRole('heading', { name: 'Artist', exact: true }).count(), 1);
+  await page.getByRole('heading', { name: 'Artist', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Now Playing', exact: true }).click();
   await page.locator('.current-track .artist-link').click();
-  assert.equal(await page.getByRole('heading', { name: 'Artist', exact: true }).count(), 1);
+  await page.getByRole('heading', { name: 'Artist', exact: true }).waitFor();
   assert.equal(await page.evaluate(() => qa.pending.length), 0, 'opening an artist should not change playback');
 });
 
