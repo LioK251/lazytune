@@ -969,6 +969,8 @@ test('the YouTube Music language saves independently and restores the chosen val
   assert.equal(await language.inputValue(), '');
   await language.selectOption({ label: 'English' });
   await page.waitForFunction(() => qa.savedSettings?.youtubeLanguage === 'en');
+  await page.getByRole('button', { name: 'Discover', exact: true }).click();
+  await page.waitForFunction(() => qa.commands.some(c => c.command === 'catalog' && c.args.query.type === 'home' && c.args.youtubeLanguage === 'en'));
   const restarted = await app(t, { settings: { youtube_language: 'en' } });
   const saved = await select(restarted);
   assert.equal(await saved.inputValue(), 'en');
@@ -1107,6 +1109,33 @@ test('catalog requests show errors without loading copy', async t => {
   await page.getByRole('alert').filter({ hasText: 'Search unavailable' }).waitFor();
 });
 
+test('Discover shows ready cards while library data and cover images are still pending', async t => {
+  const page = await app(t);
+  const cover = 'https://i.ytimg.com/vi/dQw4w9WgXcQ/discover-late.jpg';
+  let releaseImage;
+  const pendingImage = new Promise(resolve => { releaseImage = resolve; });
+  await page.route(cover, async route => {
+    await pendingImage;
+    await route.fulfill({ path: path.join(__dirname, '../desktop/icons/icon.png') });
+  });
+  await page.evaluate(artwork => {
+    const invoke = __TAURI__.core.invoke;
+    __TAURI__.core.invoke = (command, args) => {
+      if (command !== 'catalog') return invoke(command, args);
+      if (args.query.type === 'library') return new Promise(resolve => { qa.finishLibrary = resolve; });
+      return Promise.resolve({ shelves: [{title:'For you',items:[{id:'dQw4w9WgXcQ', title:'First result', artwork, subtitle:'Artist', playable:true}]}], continuation:null });
+    };
+  }, cover);
+  try {
+    await page.getByRole('button', { name: 'Discover', exact: true }).click();
+    await page.getByText('First result', {exact:true}).waitFor({timeout:750});
+    assert.equal(await page.getByRole('heading', {name:'Discover',exact:true}).count(),1);
+    assert.equal(await page.locator(`img[src="${cover}"]`).evaluate(image=>image.complete),false);
+    await page.waitForFunction(() => !!qa.finishLibrary);
+    await page.evaluate(() => qa.finishLibrary({shelves:[],continuation:null}));
+  } finally { releaseImage(); }
+});
+
 test('browse headings and cards wait together and an older page cannot overwrite the destination', async t => {
   const page = await app(t, { artwork: true });
   const cover = 'https://i.ytimg.com/vi/dQw4w9WgXcQ/catalog.jpg';
@@ -1146,12 +1175,12 @@ test('browse headings and cards wait together and an older page cannot overwrite
   }, cover);
   try {
     await request;
-    assert.equal(await main.locator('.music-card, h1').count(), 0);
+    await main.getByRole('heading', { name: 'Artist', exact: true }).waitFor();
+    assert.equal(await main.getByText('Artist song').count(), 1);
   } finally {
     ready();
   }
   await main.getByRole('heading', { name: 'Artist', exact: true }).waitFor();
-  assert.equal(await main.getByText('Artist song').count(), 1);
   assert.equal(await main.getByText('Outdated liked song').count(), 0);
   assert.equal(await main.getAttribute('aria-busy'), 'false');
   await page.evaluate(() => { delete qa.catalogRequests.liked; });

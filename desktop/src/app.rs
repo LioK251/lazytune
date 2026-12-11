@@ -339,15 +339,24 @@ pub async fn catalog(
     window: Webview,
     app: AppHandle,
     query: CatalogRequest,
+    youtube_language: Option<String>,
 ) -> Result<CatalogPage, String> {
     local(&window)?;
     query.validate()?;
-    let value = request(
-        &app,
-        "catalog",
-        serde_json::to_value(query).map_err(|e| e.to_string())?,
-    )
-    .await?;
+    let language = youtube_language.unwrap_or_else(|| {
+        app.state::<AppState>()
+            .settings
+            .lock()
+            .unwrap()
+            .youtube_language
+            .clone()
+    });
+    if !youtube_music_language_supported(&language) {
+        return Err("Choose a supported YouTube Music language".into());
+    }
+    let mut payload = serde_json::to_value(query).map_err(|e| e.to_string())?;
+    payload["language"] = language.into();
+    let value = request(&app, "catalog", payload).await?;
     Ok(parse_catalog(&value))
 }
 #[tauri::command]

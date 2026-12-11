@@ -1,8 +1,10 @@
 LazyTune 0.1.6 fixes Discord Rich Presence in the server member list. The compact status shows the current artist, and the profile card shows the track, artist, cover art, and playback progress.
 
-Browse pages now reveal the new heading and cards together. In Now Playing and the playback bar, the title and artist switch with the next track’s cover.
+Browse pages now reveal the heading and new cards as soon as the catalog responds. Artwork loads in place, and Discover opens while the library section loads separately. In Now Playing and the playback bar, the title and artist switch with the next track’s cover.
 
-Set **YouTube Music language** under **Settings → Application**. Quit and reopen LazyTune to apply the choice.
+Set **YouTube Music language** under **Settings → Application**. The selected language is used for new browse and search requests. Reopen LazyTune to update the embedded player.
+
+The corrected installers still report **0.1.6**. If you downloaded the earlier 0.1.6 build, download this build manually.
 
 ### Installation
 

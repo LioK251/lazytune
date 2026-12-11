@@ -45,7 +45,7 @@ Theme imports use strict JSON and reject executable content, URLs, and file path
 
 Discord Rich Presence and ad filtering start enabled. Toggle integrations independently in **Settings → Integrations**. Automatic music-video selection starts off and can be enabled under **Application**.
 
-To change the language used by YouTube Music, choose a language under **Settings → Application → YouTube Music language**, then quit and reopen LazyTune.
+Choose a language under **Settings → Application → YouTube Music language** to change new browse and search results. Reopen LazyTune to update the embedded player.
 
 <details>
 <summary>Scrobbling and app credentials</summary>

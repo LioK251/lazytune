@@ -9,7 +9,7 @@ pub fn SettingsView(ui: Ui) -> impl IntoView {
 fn MusicLanguage(ui: Ui) -> impl IntoView {
     view! {
         <label class="setting-row">
-            <span><strong>"YouTube Music language"</strong><small>"Quit and reopen LazyTune to apply this setting."</small></span>
+            <span><strong>"YouTube Music language"</strong><small>"Applies to new browse and search results. Reopen LazyTune to update the embedded player."</small></span>
             <select aria-label="YouTube Music language" prop:value=move||ui.settings.with(|s|s.youtube_language.clone())
                 on:change=move|e|{
                     ui.settings.update(|s|s.youtube_language=event_target_value(&e));

@@ -98,6 +98,27 @@ test('source-reset recovery cannot prime mismatched IDs or buffering media',asyn
   }
 });
 test('catalog requests use the site network manager without navigating playback',async()=>{const e=environment();await e.window.__lazytune.request(7,'catalog',{type:'search',value:'test'});assert.equal(e.calls[0].endpoint,'/search');assert.equal(e.calls[0].body.query,'test');assert.equal(e.reports[0].id,7);});
+test('Discover requests the selected language even when the YouTube Music page uses Russian',async()=>{
+  const e=environment();
+  const context={client:{hl:'ru',gl:'TH'},user:{lockedSafetyMode:false}};
+  const config={HL:'ru',INNERTUBE_CONTEXT_HL:'ru',INNERTUBE_CONTEXT:context};
+  e.window.ytcfg={get:key=>config[key],set:(key,value)=>{config[key]=value;}};
+  e.nodes['ytmusic-app'].networkManager.fetch=async(endpoint,body)=>{
+    assert.equal(body.browseId,'FEmusic_home');
+    const locale=config.INNERTUBE_CONTEXT.client.hl;
+    assert.equal(config.HL,locale);
+    assert.equal(config.INNERTUBE_CONTEXT_HL,locale);
+    assert.equal(config.INNERTUBE_CONTEXT.client.gl,'TH');
+    return {shelf:locale==='en'?'Listen again':'Послушать ещё раз',endpoint};
+  };
+  await e.window.__lazytune.request(1,'catalog',{type:'home',language:'en'});
+  assert.equal(e.reports.at(-1).result?.shelf,'Listen again');
+  assert.equal(e.reports.at(-1).result?.endpoint,'/browse?hl=en');
+  await e.window.__lazytune.request(2,'catalog',{type:'home',language:''});
+  assert.equal(e.reports.at(-1).result?.endpoint,'/browse');
+  assert.equal(config.INNERTUBE_CONTEXT.client.hl,'ru');
+  assert.equal(context.client.hl,'ru');
+});
 test('profile requests return only the active YouTube Music profile', async () => {
   const e = environment();
   const avatar = 'https://yt3.ggpht.com/profile-test';

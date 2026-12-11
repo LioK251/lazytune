@@ -251,9 +251,34 @@ impl Ui {
         self.error.set(String::new());
         self.generation.update(|g| *g += 1);
         let generation = self.generation.get_untracked();
+        let youtube_language = self.settings.with_untracked(|s| s.youtube_language.clone());
+        if matches!(request, CatalogRequest::Home) {
+            self.home_library.set(CatalogPage::default());
+            if self
+                .settings
+                .with_untracked(|s| s.theme.layout.home.iter().any(|part| part == "library"))
+            {
+                let language = youtube_language.clone();
+                spawn_local(async move {
+                    if let Ok(library) = call::<CatalogPage>(
+                        "catalog",
+                        json!({"query":CatalogRequest::Library,"youtubeLanguage":language}),
+                    )
+                    .await
+                    {
+                        if self.generation.get_untracked() == generation {
+                            self.home_library.set(library);
+                        }
+                    }
+                });
+            }
+        }
         spawn_local(async move {
-            let home = matches!(request, CatalogRequest::Home);
-            let result = call::<CatalogPage>("catalog", json!({"query":request})).await;
+            let result = call::<CatalogPage>(
+                "catalog",
+                json!({"query":request,"youtubeLanguage":youtube_language}),
+            )
+            .await;
             if self.generation.get_untracked() != generation {
                 return;
             }
@@ -271,34 +296,6 @@ impl Ui {
                                 item.artwork.clone_from(&artwork);
                             }
                         }
-                    }
-                    let mut library = CatalogPage::default();
-                    if home
-                        && self.settings.with_untracked(|s| {
-                            s.theme.layout.home.iter().any(|part| part == "library")
-                        })
-                    {
-                        if let Ok(shelves) =
-                            call::<CatalogPage>("catalog", json!({"query":CatalogRequest::Library}))
-                                .await
-                        {
-                            library = shelves;
-                        }
-                    }
-                    if self.generation.get_untracked() != generation {
-                        return;
-                    }
-                    prepare_artwork(
-                        card_artwork(&mut page)
-                            .take(24)
-                            .chain(card_artwork(&mut library).take(8)),
-                    )
-                    .await;
-                    if self.generation.get_untracked() != generation {
-                        return;
-                    }
-                    if home {
-                        self.home_library.set(library);
                     }
                     if append {
                         self.page.update(|p| {
@@ -529,16 +526,6 @@ fn artwork_deadline() -> js_sys::Promise {
             },
             Duration::from_millis(1250),
         );
-    })
-}
-
-fn card_artwork(page: &mut CatalogPage) -> impl Iterator<Item = &mut String> {
-    page.shelves.iter_mut().flat_map(|shelf| {
-        shelf
-            .items
-            .iter_mut()
-            .map(|item| &mut item.artwork)
-            .filter(|url| !url.is_empty())
     })
 }
 

@@ -6,6 +6,7 @@
   let pendingVolume=typeof config.volume==='number'?config.volume:null;
   let requestedPlay=null,desiredPlay=false,generation=0,playError=null,pausedAt=null,recoveryId='',recoveryAttempts=0,lastRecovery=-Infinity,endedId='',seekUntil=0;
   let timeline={id:'',position:0,duration:0},metadata={},pendingRestore=null;
+  let defaultCatalogLocale;
   const diagnostics=[];
   const $ = s => document.querySelector(s);
   const api = () => $('#movie_player');
@@ -171,6 +172,25 @@
     }
     report(true);
   }
+  function localizedCatalogEndpoint(endpoint, language) {
+    if (!language && !defaultCatalogLocale) return endpoint;
+    const site = window.ytcfg;
+    const context = site?.get?.('INNERTUBE_CONTEXT');
+    if (!context?.client || typeof site.set !== 'function') throw Error('YouTube Music language settings are unavailable');
+    if (language && !defaultCatalogLocale) {
+      defaultCatalogLocale = {
+        page: site.get('HL'),
+        api: site.get('INNERTUBE_CONTEXT_HL'),
+        client: context.client.hl,
+      };
+    }
+    site.set('HL', language || defaultCatalogLocale.page);
+    site.set('INNERTUBE_CONTEXT_HL', language || defaultCatalogLocale.api);
+    site.set('INNERTUBE_CONTEXT', {...context, client:{...context.client, hl:language || defaultCatalogLocale.client}});
+    if (!language) defaultCatalogLocale = undefined;
+    // YouTube's catalog cache ignores the request context when constructing its key.
+    return language ? `${endpoint}?hl=${encodeURIComponent(language)}` : endpoint;
+  }
   async function catalog(request) {
     const network=await ready(()=>app()?.networkManager,'YouTube Music did not become ready. Try again.');
     let endpoint='/browse',body={};
@@ -183,7 +203,7 @@
       case 'continue':endpoint=request.value.search?'/search':'/browse';body={continuation:request.value.token};break;
       default:throw Error('Unsupported catalog request');
     }
-    return await network.fetch(endpoint,body);
+    return await network.fetch(localizedCatalogEndpoint(endpoint,request.language),body);
   }
   async function accountProfile() {
     if (!window.ytcfg?.get?.('LOGGED_IN')) return null;
