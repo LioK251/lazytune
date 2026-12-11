@@ -420,20 +420,27 @@ impl Ui {
             return;
         }
         self.saving.set(true);
-        let (plugins, close_to_tray, sidebar_collapsed, auto_video, show_fullscreen_button) =
-            self.settings.with_untracked(|s| {
-                (
-                    s.plugins.clone(),
-                    s.close_to_tray,
-                    s.sidebar_collapsed,
-                    s.auto_video,
-                    s.show_fullscreen_button,
-                )
-            });
+        let (
+            plugins,
+            close_to_tray,
+            sidebar_collapsed,
+            auto_video,
+            show_fullscreen_button,
+            youtube_language,
+        ) = self.settings.with_untracked(|s| {
+            (
+                s.plugins.clone(),
+                s.close_to_tray,
+                s.sidebar_collapsed,
+                s.auto_video,
+                s.show_fullscreen_button,
+                s.youtube_language.clone(),
+            )
+        });
         spawn_local(async move {
             if let Err(e) = call::<()>(
                     "save_settings",
-                    json!({"plugins":plugins,"closeToTray":close_to_tray,"sidebarCollapsed":sidebar_collapsed,"autoVideo":auto_video,"showFullscreenButton":show_fullscreen_button}),
+                    json!({"plugins":plugins,"closeToTray":close_to_tray,"sidebarCollapsed":sidebar_collapsed,"autoVideo":auto_video,"showFullscreenButton":show_fullscreen_button,"youtubeLanguage":youtube_language}),
                 )
                 .await {
                 self.notice.set(e);
@@ -448,6 +455,7 @@ impl Ui {
                     || s.sidebar_collapsed != sidebar_collapsed
                     || s.auto_video != auto_video
                     || s.show_fullscreen_button != show_fullscreen_button
+                    || s.youtube_language != youtube_language
             }) {
                 self.save_plugins();
             }

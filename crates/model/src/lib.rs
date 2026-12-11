@@ -233,6 +233,36 @@ impl PluginSettings {
     }
 }
 
+pub const YOUTUBE_MUSIC_LANGUAGES: &[(&str, &str)] = &[
+    ("", "YouTube Music default"),
+    ("en", "English"),
+    ("ar", "Arabic"),
+    ("zh-CN", "Chinese (Simplified)"),
+    ("zh-TW", "Chinese (Traditional)"),
+    ("nl", "Dutch"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("hi", "Hindi"),
+    ("id", "Indonesian"),
+    ("it", "Italian"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("pl", "Polish"),
+    ("pt-BR", "Portuguese (Brazil)"),
+    ("pt-PT", "Portuguese (Portugal)"),
+    ("ru", "Russian"),
+    ("es", "Spanish (Spain)"),
+    ("es-419", "Spanish (Latin America)"),
+    ("th", "Thai"),
+    ("tr", "Turkish"),
+    ("uk", "Ukrainian"),
+    ("vi", "Vietnamese"),
+];
+
+pub fn youtube_music_language_supported(code: &str) -> bool {
+    YOUTUBE_MUSIC_LANGUAGES.iter().any(|(key, _)| *key == code)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -241,6 +271,7 @@ pub struct Settings {
     pub sidebar_collapsed: bool,
     pub auto_video: bool,
     pub show_fullscreen_button: bool,
+    pub youtube_language: String,
     pub volume: Option<f64>,
     pub plugins: PluginSettings,
     pub theme: ThemePack,
@@ -254,6 +285,7 @@ impl Default for Settings {
             sidebar_collapsed: false,
             auto_video: false,
             show_fullscreen_button: true,
+            youtube_language: String::new(),
             volume: None,
             plugins: PluginSettings::default(),
             theme: ThemePack::default(),
@@ -356,12 +388,14 @@ mod tests {
     fn new_profiles_enable_requested_defaults_and_preserve_saved_opt_outs() {
         let mut settings: Settings = serde_json::from_str("{}").unwrap();
         assert!(settings.show_fullscreen_button);
+        assert!(settings.youtube_language.is_empty());
         assert!(settings.theme.song_colors);
         assert!(settings.theme.artwork_colors);
         assert!(settings.theme.glassy_player);
         assert!(settings.plugins.discord);
         assert!(settings.plugins.adblock);
         settings.show_fullscreen_button = false;
+        settings.youtube_language = "en".into();
         settings.theme.song_colors = false;
         settings.theme.artwork_colors = false;
         settings.theme.glassy_player = false;

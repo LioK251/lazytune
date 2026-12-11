@@ -22,12 +22,20 @@ pub fn navigation_allowed(url: &Url) -> bool {
             ))
 }
 
-pub fn login_url() -> Url {
+pub fn music_url(language: &str) -> Url {
+    let mut url = Url::parse("https://music.youtube.com/").unwrap();
+    if !language.is_empty() && lazytune_model::youtube_music_language_supported(language) {
+        url.query_pairs_mut().append_pair("hl", language);
+    }
+    url
+}
+
+pub fn login_url(music: Url) -> Url {
     let mut next = Url::parse("https://www.youtube.com/signin").unwrap();
     next.query_pairs_mut()
         .append_pair("action_handle_signin", "true")
         .append_pair("app", "desktop")
-        .append_pair("next", "https://music.youtube.com/");
+        .append_pair("next", music.as_str());
     let mut login = Url::parse("https://accounts.google.com/ServiceLogin").unwrap();
     login
         .query_pairs_mut()
@@ -149,7 +157,7 @@ mod native {
             .get_webview("player")
             .ok_or("Player is unavailable")
             .and_then(|view| {
-                view.navigate(Url::parse("https://music.youtube.com/").unwrap())
+                view.navigate(app::player_url(&app))
                     .map_err(|_| "Could not refresh the player after sign-in")
             });
         drop(transition);
@@ -247,7 +255,7 @@ mod native {
         // Authentication uses the same cookies, with a fresh view and no playback adapter or IPC capability.
         let builder = tauri::webview::WebviewBuilder::new(
             "account",
-            tauri::WebviewUrl::External(login_url()),
+            tauri::WebviewUrl::External(login_url(app::player_url(app))),
         )
         .data_store_identifier(PROFILE)
         .user_agent(WEBKIT_USER_AGENT)
@@ -319,7 +327,7 @@ mod tests {
 
     #[test]
     fn google_login_continues_through_youtube_to_music() {
-        let login = login_url();
+        let login = login_url(music_url("en"));
         assert_eq!(login.host_str(), Some("accounts.google.com"));
         let pairs: std::collections::HashMap<_, _> = login.query_pairs().into_owned().collect();
         assert_eq!(pairs.get("service").map(String::as_str), Some("youtube"));
@@ -327,6 +335,14 @@ mod tests {
         assert_eq!(continuation.host_str(), Some("www.youtube.com"));
         assert!(continuation
             .query_pairs()
-            .any(|(key, value)| key == "next" && value == "https://music.youtube.com/"));
+            .any(|(key, value)| key == "next" && value == "https://music.youtube.com/?hl=en"));
+    }
+
+    #[test]
+    fn player_language_changes_only_the_youtube_music_locale() {
+        assert_eq!(music_url("").as_str(), "https://music.youtube.com/");
+        assert_eq!(music_url("ru").as_str(), "https://music.youtube.com/?hl=ru");
+        assert_eq!(music_url("es-419").query(), Some("hl=es-419"));
+        assert_eq!(music_url("en&gl=RU").query(), None);
     }
 }

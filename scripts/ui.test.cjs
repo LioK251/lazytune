@@ -957,6 +957,25 @@ test('automatic music videos default off and the application setting saves', asy
   await page.waitForFunction(() => qa.savedSettings?.autoVideo === false);
 });
 
+test('the YouTube Music language saves independently and restores the chosen value', async t => {
+  const select = async page => {
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('tab', { name: 'Application', exact: true }).click();
+    return page.getByRole('combobox', { name: 'YouTube Music language' });
+  };
+  const page = await app(t);
+  const language = await select(page);
+  assert.equal(await language.inputValue(), '');
+  await language.selectOption({ label: 'English' });
+  await page.waitForFunction(() => qa.savedSettings?.youtubeLanguage === 'en');
+  const restarted = await app(t, { settings: { youtube_language: 'en' } });
+  const saved = await select(restarted);
+  assert.equal(await saved.inputValue(), 'en');
+  await saved.selectOption({ label: 'YouTube Music default' });
+  await restarted.waitForFunction(() => qa.savedSettings?.youtubeLanguage === '');
+  assert.equal(await restarted.evaluate(() => qa.commands.some(c => c.command === 'logout')), false);
+});
+
 test('dropdowns are readable and only content or inputs allow text selection', async t => {
   const page = await app(t);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();

@@ -2,8 +2,23 @@ use super::*;
 #[component]
 pub fn SettingsView(ui: Ui) -> impl IntoView {
     view! {<div class="settings-page"><div class="page-heading"><h1>"Settings"</h1></div><div class="tabs" role="tablist" aria-label="Settings sections">{["appearance","integrations","application"].into_iter().map(|tab|view!{<button role="tab" aria-selected=move||(ui.settings_tab.get()==tab).to_string() class:active=move||ui.settings_tab.get()==tab on:click=move|_|ui.settings_tab.set(tab.into())>{match tab{"appearance"=>"Appearance","integrations"=>"Integrations",_=>"Application"}}</button>}).collect_view()}</div>
-    {move||match ui.settings_tab.get().as_str(){"appearance"=>view!{<Appearance ui/>}.into_any(),"integrations"=>view!{<Integrations ui/>}.into_any(),_=>view!{<section class="settings-section"><h2>"Application"</h2><label class="setting-row"><span><strong>"Automatically select music videos"</strong><small>"Prefer the music-video version when one is available."</small></span><input type="checkbox" prop:checked=move||ui.settings.with(|s|s.auto_video) on:change=move|e|{ui.settings.update(|s|s.auto_video=event_target_checked(&e));ui.save_plugins();}/></label><label class="setting-row"><span><strong>"Keep playing when the window closes"</strong><small>"Find LazyTune in your system tray. Quit always stops playback."</small></span><input type="checkbox" prop:checked=move||ui.settings.with(|s|s.close_to_tray) on:change=move|e|{ui.settings.update(|s|s.close_to_tray=event_target_checked(&e));ui.save_plugins();}/></label><div class="setting-row"><span><strong>"YouTube Music account"</strong><small>"Your session stays in this app’s webview profile."</small></span><div class="actions"><button class="secondary" on:click=move|_|ui.show_player("login")>"Open account"</button><button class="secondary" on:click=move|_|spawn_local(async move{match call::<()>("logout",json!({})).await{Ok(())=>{ui.page.set(CatalogPage::default());ui.home_library.set(CatalogPage::default());ui.notice.set("YouTube Music session cleared".into());},Err(e)=>ui.notice.set(e)}})>"Sign out"</button></div></div><p class="muted">{concat!("LazyTune ", env!("CARGO_PKG_VERSION"))}</p></section>}.into_any()}}
+    {move||match ui.settings_tab.get().as_str(){"appearance"=>view!{<Appearance ui/>}.into_any(),"integrations"=>view!{<Integrations ui/>}.into_any(),_=>view!{<section class="settings-section"><h2>"Application"</h2><MusicLanguage ui/><label class="setting-row"><span><strong>"Automatically select music videos"</strong><small>"Prefer the music-video version when one is available."</small></span><input type="checkbox" prop:checked=move||ui.settings.with(|s|s.auto_video) on:change=move|e|{ui.settings.update(|s|s.auto_video=event_target_checked(&e));ui.save_plugins();}/></label><label class="setting-row"><span><strong>"Keep playing when the window closes"</strong><small>"Find LazyTune in your system tray. Quit always stops playback."</small></span><input type="checkbox" prop:checked=move||ui.settings.with(|s|s.close_to_tray) on:change=move|e|{ui.settings.update(|s|s.close_to_tray=event_target_checked(&e));ui.save_plugins();}/></label><div class="setting-row"><span><strong>"YouTube Music account"</strong><small>"Your session stays in this app’s webview profile."</small></span><div class="actions"><button class="secondary" on:click=move|_|ui.show_player("login")>"Open account"</button><button class="secondary" on:click=move|_|spawn_local(async move{match call::<()>("logout",json!({})).await{Ok(())=>{ui.page.set(CatalogPage::default());ui.home_library.set(CatalogPage::default());ui.notice.set("YouTube Music session cleared".into());},Err(e)=>ui.notice.set(e)}})>"Sign out"</button></div></div><p class="muted">{concat!("LazyTune ", env!("CARGO_PKG_VERSION"))}</p></section>}.into_any()}}
     </div>}
+}
+#[component]
+fn MusicLanguage(ui: Ui) -> impl IntoView {
+    view! {
+        <label class="setting-row">
+            <span><strong>"YouTube Music language"</strong><small>"Quit and reopen LazyTune to apply this setting."</small></span>
+            <select aria-label="YouTube Music language" prop:value=move||ui.settings.with(|s|s.youtube_language.clone())
+                on:change=move|e|{
+                    ui.settings.update(|s|s.youtube_language=event_target_value(&e));
+                    ui.save_plugins();
+                }>
+                {YOUTUBE_MUSIC_LANGUAGES.iter().map(|&(code,label)|view!{<option value=code>{label}</option>}).collect_view()}
+            </select>
+        </label>
+    }
 }
 #[component]
 fn Appearance(ui: Ui) -> impl IntoView {

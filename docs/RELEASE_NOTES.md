@@ -2,6 +2,8 @@ LazyTune 0.1.6 fixes Discord Rich Presence in the server member list. The compac
 
 Browse pages now reveal the new heading and cards together. In Now Playing and the playback bar, the title and artist switch with the next track’s cover.
 
+Set **YouTube Music language** under **Settings → Application**. Quit and reopen LazyTune to apply the choice.
+
 ### Installation
 
 Choose the file for your operating system. `arm64` is for Apple Silicon. `x64` is for Intel and AMD processors.

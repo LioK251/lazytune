@@ -180,6 +180,9 @@ pub fn load_settings(path: &Path) -> (Settings, Option<String>) {
             PlayerCommand::Volume(volume).validate()?;
         }
         s.theme = validate_theme(s.theme)?;
+        if !lazytune_model::youtube_music_language_supported(&s.youtube_language) {
+            s.youtube_language.clear();
+        }
         Ok::<_, String>(s)
     })();
     match loaded {

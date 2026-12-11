@@ -118,6 +118,16 @@ pub fn configure_player(app: &AppHandle) {
         ));
     }
 }
+pub fn player_url(app: &AppHandle) -> url::Url {
+    crate::account::music_url(
+        &app.state::<AppState>()
+            .settings
+            .lock()
+            .unwrap()
+            .youtube_language,
+    )
+}
+
 pub fn create_player(app: &AppHandle) -> Result<(), String> {
     if app.get_webview("player").is_some() {
         return Ok(());
@@ -125,7 +135,7 @@ pub fn create_player(app: &AppHandle) -> Result<(), String> {
     let settings = app.state::<AppState>().settings.lock().unwrap().clone();
     let mut builder = tauri::webview::WebviewBuilder::new(
         "player",
-        tauri::WebviewUrl::External("https://music.youtube.com/".parse().unwrap()),
+        tauri::WebviewUrl::External(crate::account::music_url(&settings.youtube_language)),
     )
     .focused(false)
     .initialization_script(format!(
@@ -441,20 +451,24 @@ fn persist(app: &AppHandle, change: impl FnOnce(&mut Settings)) -> Result<(), St
 #[tauri::command]
 pub fn save_settings(
     window: Webview,
-    app: AppHandle,
     plugins: PluginSettings,
     close_to_tray: bool,
     sidebar_collapsed: bool,
     auto_video: bool,
     show_fullscreen_button: bool,
+    youtube_language: String,
 ) -> Result<(), String> {
     local(&window)?;
-    persist(&app, |s| {
+    if !youtube_music_language_supported(&youtube_language) {
+        return Err("Choose a supported YouTube Music language".into());
+    }
+    persist(window.app_handle(), |s| {
         s.plugins = plugins;
         s.close_to_tray = close_to_tray;
         s.sidebar_collapsed = sidebar_collapsed;
         s.auto_video = auto_video;
         s.show_fullscreen_button = show_fullscreen_button;
+        s.youtube_language = youtube_language;
     })
 }
 #[tauri::command]
@@ -619,7 +633,7 @@ pub async fn show_player(
     {
         view.eval("window.__lazytune?.mode('login')")
             .map_err(|e| e.to_string())?;
-        view.navigate(crate::account::login_url())
+        view.navigate(crate::account::login_url(player_url(&app)))
             .map_err(|e| e.to_string())?;
     }
     #[cfg(target_os = "macos")]
@@ -643,8 +657,7 @@ pub async fn logout(window: Webview, app: AppHandle) -> Result<(), String> {
     crate::account::cancel(&app)?;
     if let Some(w) = app.get_webview("player") {
         w.clear_all_browsing_data().map_err(|e| e.to_string())?;
-        w.navigate("https://music.youtube.com/".parse().unwrap())
-            .map_err(|e| e.to_string())?;
+        w.navigate(player_url(&app)).map_err(|e| e.to_string())?;
     }
     *app.state::<AppState>().playback.lock().unwrap() = PlaybackSnapshot::default();
     Ok(())
