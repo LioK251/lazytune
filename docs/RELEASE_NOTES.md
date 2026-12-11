@@ -1,5 +1,7 @@
 LazyTune 0.1.6 fixes Discord Rich Presence in the server member list. The compact status shows the current artist, and the profile card shows the track, artist, cover art, and playback progress.
 
+Browse pages now reveal the new heading and cards together. In Now Playing and the playback bar, the title and artist switch with the next track’s cover.
+
 ### Installation
 
 Choose the file for your operating system. `arm64` is for Apple Silicon. `x64` is for Intel and AMD processors.
@@ -16,4 +18,4 @@ YouTube Music availability, account restrictions, and subscription rules still a
 
 ### Verification and known limitations
 
-An automated check verifies the Discord activity payload. Live Discord rendering and native macOS and Linux behavior require runtime checks.
+Automated checks cover the Discord activity payload, page navigation, and artwork transitions. Live Discord rendering and native macOS and Linux behavior require runtime checks.

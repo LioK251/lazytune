@@ -2,7 +2,7 @@ use lazytune_model::*;
 use leptos::{html, prelude::*};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::{iter, time::Duration};
 use wasm_bindgen::{prelude::*, JsCast};
 use wasm_bindgen_futures::{spawn_local, JsFuture};
 mod fullscreen;
@@ -93,12 +93,21 @@ struct HistoryEntry {
     query: CatalogRequest,
     page: CatalogPage,
     artwork: String,
+    error: String,
+    reload: bool,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CatalogLoad {
+    Idle,
+    Replacing,
+    Appending,
 }
 #[derive(Clone, Copy)]
 struct Ui {
     settings: RwSignal<Settings>,
     playback: RwSignal<PlaybackSnapshot>,
     track: Memo<lazytune_model::Track>,
+    presented_track: RwSignal<lazytune_model::Track>,
     queue: Memo<Vec<lazytune_model::Track>>,
     platform: RwSignal<String>,
     fullscreen: Fullscreen,
@@ -110,7 +119,7 @@ struct Ui {
     route: RwSignal<String>,
     page: RwSignal<CatalogPage>,
     home_library: RwSignal<CatalogPage>,
-    loading: RwSignal<bool>,
+    loading: RwSignal<CatalogLoad>,
     error: RwSignal<String>,
     notice: RwSignal<String>,
     update_notice: RwSignal<Option<UpdateInfo>>,
@@ -129,6 +138,11 @@ struct Ui {
     history: RwSignal<Vec<HistoryEntry>>,
 }
 impl Ui {
+    fn track_is_presented(self) -> bool {
+        self.presented_track
+            .with(|presented| self.track.with(|track| track.id == presented.id))
+    }
+
     fn retry_signin(self) {
         let Some((mode, bounds)) = self.surface_bounds.get_untracked() else {
             return;
@@ -212,7 +226,7 @@ impl Ui {
     }
     fn navigate(self, route: &str) {
         self.generation.update(|g| *g += 1);
-        self.loading.set(false);
+        self.loading.set(CatalogLoad::Idle);
         self.route.set(route.into());
         self.error.set(String::new());
         match route {
@@ -225,22 +239,24 @@ impl Ui {
         }
     }
     fn load(self, request: CatalogRequest, append: bool) {
+        self.loading.set(if append {
+            CatalogLoad::Appending
+        } else {
+            CatalogLoad::Replacing
+        });
         if !append {
             self.current_query.set(request.clone());
-            if matches!(request, CatalogRequest::Search(_)) {
-                self.page.set(CatalogPage::default());
-            }
+            self.page.set(CatalogPage::default());
         }
-        self.loading.set(true);
         self.error.set(String::new());
         self.generation.update(|g| *g += 1);
         let generation = self.generation.get_untracked();
         spawn_local(async move {
+            let home = matches!(request, CatalogRequest::Home);
             let result = call::<CatalogPage>("catalog", json!({"query":request})).await;
             if self.generation.get_untracked() != generation {
                 return;
             }
-            self.loading.set(false);
             match result {
                 Ok(mut page) => {
                     if matches!(self.current_query.get_untracked(), CatalogRequest::Browse(id) if id.starts_with("MPRE"))
@@ -255,6 +271,34 @@ impl Ui {
                                 item.artwork.clone_from(&artwork);
                             }
                         }
+                    }
+                    let mut library = CatalogPage::default();
+                    if home
+                        && self.settings.with_untracked(|s| {
+                            s.theme.layout.home.iter().any(|part| part == "library")
+                        })
+                    {
+                        if let Ok(shelves) =
+                            call::<CatalogPage>("catalog", json!({"query":CatalogRequest::Library}))
+                                .await
+                        {
+                            library = shelves;
+                        }
+                    }
+                    if self.generation.get_untracked() != generation {
+                        return;
+                    }
+                    prepare_artwork(
+                        card_artwork(&mut page)
+                            .take(24)
+                            .chain(card_artwork(&mut library).take(8)),
+                    )
+                    .await;
+                    if self.generation.get_untracked() != generation {
+                        return;
+                    }
+                    if home {
+                        self.home_library.set(library);
                     }
                     if append {
                         self.page.update(|p| {
@@ -291,13 +335,7 @@ impl Ui {
                 }
                 Err(e) => self.error.set(e),
             }
-            if !append && self.route.get_untracked() == "home" {
-                if let Ok(page) =
-                    call::<CatalogPage>("catalog", json!({"query":CatalogRequest::Library})).await
-                {
-                    self.home_library.set(page);
-                }
-            }
+            self.loading.set(CatalogLoad::Idle);
         });
     }
     fn open(self, item: CatalogItem) {
@@ -312,6 +350,8 @@ impl Ui {
                     query: self.current_query.get_untracked(),
                     page: self.page.get_untracked(),
                     artwork: self.browse_artwork.get_untracked(),
+                    error: self.error.get_untracked(),
+                    reload: self.loading.get_untracked() == CatalogLoad::Replacing,
                 })
             });
             self.browse_title.set(item.title);
@@ -327,16 +367,22 @@ impl Ui {
             query,
             page,
             artwork,
+            error,
+            reload,
         }) = self.history.try_update(|h| h.pop()).flatten()
         {
             self.generation.update(|g| *g += 1);
             self.route.set(route);
             self.browse_title.set(title);
             self.browse_artwork.set(artwork);
-            self.current_query.set(query);
-            self.page.set(page);
-            self.loading.set(false);
-            self.error.set(String::new());
+            if reload {
+                self.load(query, false);
+            } else {
+                self.current_query.set(query);
+                self.page.set(page);
+                self.error.set(error);
+                self.loading.set(CatalogLoad::Idle);
+            }
         } else {
             self.navigate("home");
         }
@@ -453,15 +499,67 @@ fn Icon(#[prop(into)] name: String) -> impl IntoView {
     view! {<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d=path/></svg>}
 }
 #[component]
-fn Cover(#[prop(into)] url: String, #[prop(optional)] large: bool) -> impl IntoView {
+fn Cover(
+    #[prop(into)] url: String,
+    #[prop(optional)] large: bool,
+    #[prop(optional)] eager: bool,
+) -> impl IntoView {
     let failed = RwSignal::new(false);
     let fallback = move || view! {<div class=if large{"cover fallback large"}else{"cover fallback"}><Icon name="music"/></div>};
     if url.is_empty() {
         fallback().into_any()
     } else {
-        view!{<Show when=move||!failed.get() fallback><img class=if large{"cover large"}else{"cover"} src=url.clone() alt="Album artwork" draggable="false" loading="lazy" on:error=move|_|failed.set(true)/></Show>}.into_any()
+        view!{<Show when=move||!failed.get() fallback><img class=if large{"cover large"}else{"cover"} src=url.clone() alt="Album artwork" draggable="false" loading=if eager{"eager"}else{"lazy"} on:error=move|_|failed.set(true)/></Show>}.into_any()
     }
 }
+
+fn artwork_deadline() -> js_sys::Promise {
+    js_sys::Promise::new(&mut |resolve, _| {
+        set_timeout(
+            move || {
+                let _ = resolve.call0(&JsValue::UNDEFINED);
+            },
+            Duration::from_millis(1250),
+        );
+    })
+}
+
+fn card_artwork(page: &mut CatalogPage) -> impl Iterator<Item = &mut String> {
+    page.shelves.iter_mut().flat_map(|shelf| {
+        shelf
+            .items
+            .iter_mut()
+            .map(|item| &mut item.artwork)
+            .filter(|url| !url.is_empty())
+    })
+}
+
+async fn prepare_artwork<'a>(urls: impl IntoIterator<Item = &'a mut String>) {
+    let pending: Vec<_> = urls
+        .into_iter()
+        .filter_map(|url| {
+            let image = web_sys::HtmlImageElement::new().ok()?;
+            image.set_src(url);
+            Some((url, image))
+        })
+        .collect();
+    if pending.is_empty() {
+        return;
+    }
+    let decodes: js_sys::Array = pending.iter().map(|(_, image)| image.decode()).collect();
+    let ready = js_sys::Promise::all_settled(&decodes);
+    let _ = JsFuture::from(js_sys::Promise::race(&js_sys::Array::of2(
+        &ready,
+        &artwork_deadline(),
+    )))
+    .await;
+    for (url, image) in pending {
+        if !image.complete() || image.natural_width() == 0 {
+            url.clear();
+        }
+    }
+}
+
 #[component]
 fn Nav(
     ui: Ui,
@@ -480,6 +578,7 @@ fn App() -> impl IntoView {
         settings: RwSignal::new(Settings::default()),
         playback,
         track: Memo::new(move |_| playback.with(|p| p.track.clone())),
+        presented_track: RwSignal::new(Default::default()),
         queue: Memo::new(move |_| playback.with(|p| p.queue.clone())),
         platform: RwSignal::new(String::new()),
         fullscreen: Fullscreen::new(),
@@ -491,7 +590,7 @@ fn App() -> impl IntoView {
         route: RwSignal::new("home".into()),
         page: RwSignal::new(CatalogPage::default()),
         home_library: RwSignal::new(CatalogPage::default()),
-        loading: RwSignal::new(false),
+        loading: RwSignal::new(CatalogLoad::Idle),
         error: RwSignal::new(String::new()),
         notice: RwSignal::new(String::new()),
         update_notice: RwSignal::new(None),
@@ -510,6 +609,34 @@ fn App() -> impl IntoView {
         history: RwSignal::new(vec![]),
     };
     let dialog = NodeRef::<html::Dialog>::new();
+    let duration_ready = Memo::new(move |_| playback.with(|p| p.duration > 0.0));
+    Effect::new(move || {
+        let track = ui.track.get();
+        let waiting_for_metadata = !track.id.is_empty()
+            && track.artwork.is_empty()
+            && track.duration <= 0.0
+            && !duration_ready.get();
+        if !waiting_for_metadata
+            && (track.artwork.is_empty()
+                || ui
+                    .presented_track
+                    .with_untracked(|p| p.artwork == track.artwork))
+        {
+            ui.presented_track.set(track);
+            return;
+        }
+        spawn_local(async move {
+            let mut presented = track.clone();
+            if waiting_for_metadata {
+                let _ = JsFuture::from(artwork_deadline()).await;
+            } else {
+                prepare_artwork(iter::once(&mut presented.artwork)).await;
+            }
+            if ui.track.with_untracked(|current| current == &track) {
+                ui.presented_track.set(presented);
+            }
+        });
+    });
     let keyboard = window_event_listener(leptos::ev::keydown, move |event| {
         if ui.fullscreen.active.get_untracked() {
             if event.key() == "Escape" {
@@ -734,7 +861,7 @@ fn App() -> impl IntoView {
         <nav aria-label="Main navigation"><Nav ui route="home" label="Discover" icon="home"/><Nav ui route="library" label="Library" icon="library"/><Nav ui route="liked" label="Liked Music" icon="heart"/><Nav ui route="player" label="Now Playing" icon="music"/></nav>
         <div class="sidebar-bottom"><button class="account" class:active=move||matches!(ui.route.get().as_str(),"account"|"signin") aria-label="Account" title="Account" on:click=move|_|ui.show_player("login")><Icon name="user"/><span>"Account"</span></button><Nav ui route="settings" label="Settings" icon="settings"/></div>
       </aside><div class="workspace">
-        <main id="content" tabindex="-1" class:embedded=move||!ui.fullscreen.active.get()&&matches!(ui.route.get().as_str(),"video"|"signin")>{move||if ui.fullscreen.active.get(){view!{<FullscreenStage ui/>}.into_any()}else{match ui.route.get().as_str(){"settings"=>view!{<SettingsView ui/>}.into_any(),"player"=>view!{<PlayerView ui/>}.into_any(),"video"|"signin"=>view!{<EmbeddedPlayer ui/>}.into_any(),"account"=>view!{<AccountView ui/>}.into_any(),_=>view!{<CatalogView ui/>}.into_any()}}}</main>
+        <main id="content" tabindex="-1" aria-busy=move||(ui.loading.get()==CatalogLoad::Replacing&&!ui.fullscreen.active.get()).to_string() class:embedded=move||!ui.fullscreen.active.get()&&matches!(ui.route.get().as_str(),"video"|"signin")>{move||if ui.fullscreen.active.get(){view!{<FullscreenStage ui/>}.into_any()}else{match ui.route.get().as_str(){"settings"=>view!{<SettingsView ui/>}.into_any(),"player"=>view!{<PlayerView ui/>}.into_any(),"video"|"signin"=>view!{<EmbeddedPlayer ui/>}.into_any(),"account"=>view!{<AccountView ui/>}.into_any(),_=>view!{<CatalogView ui/>}.into_any()}}}</main>
       </div></div><Transport ui/>
       <Show when=move||!ui.notice.get().is_empty()><div class="toast" role="status"><span>{move||ui.notice.get()}</span><Show when=move||ui.notice.with(|n|n.contains("Skipped a SponsorBlock"))><button class="text-button" on:click=move|_|spawn_local(async move{ui.message(call::<()>("undo_skip",json!({})).await);})>"Undo"</button></Show><button class="icon-button" aria-label="Dismiss notification" on:click=move|_|ui.notice.set(String::new())><Icon name="close"/></button></div></Show>
       <Show when=move||ui.notice.get().is_empty()&&ui.update_notice.with(Option::is_some)>{move||ui.update_notice.get().map(|update|view!{<UpdateNotice ui update/>})}</Show>
@@ -834,8 +961,9 @@ fn UpdateNotice(ui: Ui, update: UpdateInfo) -> impl IntoView {
 #[component]
 fn CatalogView(ui: Ui) -> impl IntoView {
     view! {
+      <Show when=move||ui.loading.get()!=CatalogLoad::Replacing>
       <div class="page-heading"><h1 class:selectable=move||ui.route.get()=="browse">{move||match ui.route.get().as_str(){"home"=>"Discover".into(),"search"=>ui.current_query.with(|request|match request{CatalogRequest::Search(query)=>format!("Results for “{query}”"),_=>"Search".into()}),"library"=>"Library".into(),"liked"=>"Liked Music".into(),_=>ui.browse_title.get()}}</h1>
-        <Show when=move||ui.route.get()=="browse"&&!ui.loading.get()&&ui.page.with(|p|p.subscription.is_some()||p.artist_top_songs.is_some())>
+        <Show when=move||ui.route.get()=="browse"&&ui.page.with(|p|p.subscription.is_some()||p.artist_top_songs.is_some())>
           <div class="actions artist-actions">
             <button class="primary" aria-label="Play top songs" disabled=move||ui.page.with(|p|p.artist_top_songs.is_none())
                 title=move||ui.page.with(|p|if p.artist_top_songs.is_some(){"Play top songs"}else{"Top songs playlist unavailable"})
@@ -853,8 +981,9 @@ fn CatalogView(ui: Ui) -> impl IntoView {
             shelves.into_iter().map(|s|view!{<ShelfView ui shelf=s/>}).collect_view()
         }).collect_view()
       }}
-      <Show when=move||ui.page.with(|p|p.continuation.is_some())><button class="secondary load-more" disabled=move||ui.loading.get() on:click=move|_|{if let Some(token)=ui.page.get_untracked().continuation{ui.load(CatalogRequest::Continue{token,search:ui.route.get_untracked()=="search"},true);}}>"Load more"</button></Show>
-      <Show when=move||!ui.loading.get()&&ui.error.get().is_empty()&&ui.page.with(|p|p.shelves.is_empty())><section class="empty-state"><p>{move||if ui.route.get()=="search"{"No results."}else{"Search for music, or sign in to see your library."}}</p></section></Show>
+      <Show when=move||ui.page.with(|p|p.continuation.is_some())><button class="secondary load-more" disabled=move||ui.loading.get()==CatalogLoad::Appending on:click=move|_|{if let Some(token)=ui.page.get_untracked().continuation{ui.load(CatalogRequest::Continue{token,search:ui.route.get_untracked()=="search"},true);}}>"Load more"</button></Show>
+      <Show when=move||ui.error.get().is_empty()&&ui.page.with(|p|p.shelves.is_empty())><section class="empty-state"><p>{move||if ui.route.get()=="search"{"No results."}else{"Search for music, or sign in to see your library."}}</p></section></Show>
+      </Show>
     }
 }
 #[component]
@@ -887,13 +1016,13 @@ fn FollowButton(ui: Ui) -> impl IntoView {
 }
 #[component]
 fn ArtistLink(ui: Ui) -> impl IntoView {
-    view! {<button class="artist-link" disabled=move||ui.track.with(|t|t.artist_id.is_empty()) on:click=move|e|{
-        if !text_selected(&e) {let track=ui.track.get_untracked();ui.open(CatalogItem{id:track.artist_id,title:track.artist, ..CatalogItem::default()});}
-    }>{move||ui.track.with(|t|t.artist.clone())}</button>}
+    view! {<button class="artist-link" disabled=move||ui.presented_track.with(|t|t.artist_id.is_empty()) on:click=move|e|{
+        if !text_selected(&e) {let track=ui.presented_track.get_untracked();ui.open(CatalogItem{id:track.artist_id,title:track.artist, ..CatalogItem::default()});}
+    }>{move||ui.presented_track.with(|t|t.artist.clone())}</button>}
 }
 #[component]
 fn Transport(ui: Ui) -> impl IntoView {
-    view! {<footer class="transport" aria-label="Playback controls"><div class="current-track"><button class="current-track-cover" aria-label="Open Now Playing" on:click=move|_|ui.navigate("player")>{move||view!{<Cover url=ui.track.get().artwork/>}}</button><span><button class="track-title" on:click=move|e|{if !text_selected(&e){ui.navigate("player")}}><strong>{move||{let t=ui.track.get().title;if t.is_empty(){"Nothing playing".into()}else{t}}}</strong></button><ArtistLink ui/></span></div>
+    view! {<footer class="transport" aria-label="Playback controls"><div class="current-track"><button class="current-track-cover" aria-label="Open Now Playing" on:click=move|_|ui.navigate("player")>{move||view!{<Cover url=ui.presented_track.with(|t|t.artwork.clone()) eager=true/>}}</button><span><button class="track-title" on:click=move|e|{if !text_selected(&e){ui.navigate("player")}}><strong>{move||{let t=ui.presented_track.with(|t|t.title.clone());if t.is_empty(){"Nothing playing".into()}else{t}}}</strong></button><ArtistLink ui/></span></div>
     <div class="transport-center"><div class="transport-buttons">
       <button class="icon-button subtle" aria-label="Shuffle queue" on:click=move|_|ui.command(PlayerCommand::Shuffle)><Icon name="shuffle"/></button>
       <button class="icon-button" aria-label="Previous track" on:click=move|_|ui.command(PlayerCommand::Previous)><Icon name="previous"/></button>
@@ -993,10 +1122,10 @@ fn PlayerView(ui: Ui) -> impl IntoView {
 fn PlayerBlock(ui: Ui, block: Block) -> impl IntoView {
     let queue_limit = RwSignal::new(50usize);
     match block{
-        Block::Artwork=>view!{<div class="now-artwork">{move||view!{<Cover url=ui.track.get().artwork large=true/>}}<h2>{move||{let t=ui.track.get().title;if t.is_empty(){"Nothing playing".into()}else{t}}}</h2><p><ArtistLink ui/></p></div>}.into_any(),
+        Block::Artwork=>view!{<div class="now-artwork">{move||view!{<Cover url=ui.presented_track.with(|t|t.artwork.clone()) large=true eager=true/>}}<h2>{move||{let t=ui.presented_track.with(|t|t.title.clone());if t.is_empty(){"Nothing playing".into()}else{t}}}</h2><p><ArtistLink ui/></p></div>}.into_any(),
         Block::Queue=>view!{<section class="player-block"><div class="section-heading"><h2>"Queue"</h2><span>{move||format!("{} tracks",ui.queue.get().len())}</span></div><div class="queue-list">{move||ui.queue.get().into_iter().enumerate().take(queue_limit.get()).map(|(i,t)|{let id=t.id.clone();view!{<div class="queue-row" class:current=move||ui.track.get().id==id><span class="track-number">{i+1}</span><button class="queue-track" on:click=move|e|{if !text_selected(&e){ui.command(PlayerCommand::Play(t.id.clone()))}}><Cover url=t.artwork/><span><strong>{t.title}</strong><small>{t.artist}</small></span></button><button class="text-button queue-move" aria-label="Move track up" disabled=i==0 on:click=move|_|ui.command(PlayerCommand::Move{from:i,to:i.saturating_sub(1)})>"Up"</button><button class="icon-button" aria-label="Remove from queue" on:click=move|_|ui.command(PlayerCommand::Remove(i))><Icon name="close"/></button></div>}}).collect_view()}</div><Show when=move||{ui.queue.with(Vec::len)>queue_limit.get()}><button class="text-button" on:click=move|_|queue_limit.update(|n|*n+=50)>"Show more"</button></Show><Show when=move||ui.queue.get().is_empty()><p class="muted">"Play a track to start your queue."</p></Show></section>}.into_any(),
         Block::Lyrics=>view!{<LyricsBlock ui/>}.into_any(),
-        Block::Details=>view!{<section class="player-block"><h2>"Track details"</h2><dl><dt>"Artist"</dt><dd>{move||ui.track.get().artist}</dd><dt>"Duration"</dt><dd>{move||time(ui.playback.with(|p|p.duration))}</dd><dt>"Source"</dt><dd>"YouTube Music"</dd></dl></section>}.into_any(),
+        Block::Details=>view!{<section class="player-block"><h2>"Track details"</h2><dl><dt>"Artist"</dt><dd>{move||ui.presented_track.with(|t|t.artist.clone())}</dd><dt>"Duration"</dt><dd>{move||time(ui.playback.with(|p|p.duration))}</dd><dt>"Source"</dt><dd>"YouTube Music"</dd></dl></section>}.into_any(),
     }
 }
 fn main() {

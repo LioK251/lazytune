@@ -397,6 +397,42 @@ test('song artwork keeps the current cover until the next image loads, then cros
   assert.equal(await current(first).evaluate(img => getComputedStyle(img).animationName), 'none');
 });
 
+test('the playback bar and Now Playing switch the title and artwork together', async t => {
+  const page = await app(t, { artwork: true });
+  await page.getByRole('button', { name: 'Now Playing', exact: true }).click();
+  const now = page.locator('.now-artwork');
+  const bar = page.locator('.current-track');
+  const cover = 'https://i.ytimg.com/vi/dQw4w9WgXcQ/first.jpg';
+  const next = 'https://i.ytimg.com/vi/xsdTzjogYBM/next.jpg';
+  const change = (id, title, artwork) => page.evaluate(track => {
+    qa.emit({ track: { ...qa.playback.track, ...track } });
+  }, { id, title, artwork });
+  await change('dQw4w9WgXcQ', 'First song', cover);
+  await now.locator(`img[src="${cover}"]`).waitFor();
+  let requested, ready;
+  const request = new Promise(resolve => { requested = resolve; });
+  const pending = new Promise(resolve => { ready = resolve; });
+  await page.route(next, async route => {
+    requested();
+    await pending;
+    await route.fulfill({ path: path.join(__dirname, '../desktop/icons/icon.png') });
+  });
+  try {
+    await change('xsdTzjogYBM', 'Next song', next);
+    await request;
+    assert.equal(await now.locator('h2').textContent(), 'First song');
+    assert.equal(await bar.locator('strong').textContent(), 'First song');
+    assert.equal(await now.locator('img').getAttribute('src'), cover);
+    assert.equal(await bar.locator('img').getAttribute('src'), cover);
+  } finally {
+    ready();
+  }
+  await now.getByRole('heading', { name: 'Next song' }).waitFor();
+  assert.equal(await bar.locator('strong').textContent(), 'Next song');
+  assert.equal(await now.locator('img').getAttribute('src'), next);
+  assert.equal(await bar.locator('img').getAttribute('src'), next);
+});
+
 test('video uses one highlighted toggle, including in a narrow window', async t => {
   const page = await app(t);
   await page.getByRole('button', { name: 'Now Playing', exact: true }).click();
@@ -1049,6 +1085,61 @@ test('catalog requests show errors without loading copy', async t => {
   assert.equal(await page.getByText(/^Loading/).count(), 0);
   await page.evaluate(() => qa.rejectCatalog('Search unavailable'));
   await page.getByRole('alert').filter({ hasText: 'Search unavailable' }).waitFor();
+});
+
+test('browse headings and cards wait together and an older page cannot overwrite the destination', async t => {
+  const page = await app(t, { artwork: true });
+  const cover = 'https://i.ytimg.com/vi/dQw4w9WgXcQ/catalog.jpg';
+  let requested, ready;
+  const request = new Promise(resolve => { requested = resolve; });
+  const pending = new Promise(resolve => { ready = resolve; });
+  await page.route(cover, async route => {
+    requested();
+    await pending;
+    await route.fulfill({ path: path.join(__dirname, '../desktop/icons/icon.png') });
+  });
+  await page.evaluate(() => {
+    const invoke = __TAURI__.core.invoke;
+    qa.catalogRequests = {};
+    __TAURI__.core.invoke = (command, args) => command === 'catalog'
+      ? new Promise(resolve => { qa.catalogRequests[args.query.type] = resolve; }) : invoke(command, args);
+    qa.finishPage = (type, title, artwork = '') => qa.catalogRequests[type]({
+      shelves: [{title:'Songs',items:[{ id:'dQw4w9WgXcQ', title, artwork, subtitle:'Artist', playable:true }]}], continuation:null,
+    });
+  });
+  const main = page.getByRole('main');
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await page.waitForFunction(() => !!qa.catalogRequests.library);
+  await page.evaluate(() => qa.finishPage('library', 'Library song'));
+  await main.getByRole('heading', { name: 'Library' }).waitFor();
+  assert.equal(await main.getByText('Library song').count(), 1);
+
+  await page.getByRole('button', { name: 'Liked Music', exact: true }).click();
+  await page.waitForFunction(() => !!qa.catalogRequests.liked);
+  assert.equal(await main.getAttribute('aria-busy'), 'true');
+  assert.equal(await main.locator('.music-card, h1').count(), 0);
+  await page.locator('.current-track').getByRole('button', { name: 'Artist' }).click();
+  await page.waitForFunction(() => !!qa.catalogRequests.browse);
+  await page.evaluate(cover => {
+    qa.finishPage('liked', 'Outdated liked song');
+    qa.finishPage('browse', 'Artist song', cover);
+  }, cover);
+  try {
+    await request;
+    assert.equal(await main.locator('.music-card, h1').count(), 0);
+  } finally {
+    ready();
+  }
+  await main.getByRole('heading', { name: 'Artist', exact: true }).waitFor();
+  assert.equal(await main.getByText('Artist song').count(), 1);
+  assert.equal(await main.getByText('Outdated liked song').count(), 0);
+  assert.equal(await main.getAttribute('aria-busy'), 'false');
+  await page.evaluate(() => { delete qa.catalogRequests.liked; });
+  await page.getByRole('button', { name: 'Go back' }).click();
+  await page.waitForFunction(() => !!qa.catalogRequests.liked);
+  await page.evaluate(() => qa.finishPage('liked', 'Liked song'));
+  await main.getByRole('heading', { name: 'Liked Music' }).waitFor();
+  assert.equal(await main.getByText('Liked song').count(), 1);
 });
 
 test('Load more keeps the visible library and adds only new playlists', async t => {

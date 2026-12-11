@@ -132,7 +132,8 @@ fn element(id: &str) -> Option<web_sys::HtmlElement> {
 #[component]
 pub(super) fn FullscreenStage(ui: Ui) -> impl IntoView {
     let synced = Memo::new(move |_| {
-        ui.settings.with(|s| s.plugins.lyrics)
+        ui.track_is_presented()
+            && ui.settings.with(|s| s.plugins.lyrics)
             && ui.lyrics.with(|lyrics| {
                 lyrics
                     .as_ref()
@@ -140,7 +141,9 @@ pub(super) fn FullscreenStage(ui: Ui) -> impl IntoView {
             })
     });
     let paired = Memo::new(move |previous: Option<&bool>| {
-        if ui.settings.with(|s| s.plugins.lyrics) && ui.lyrics.with(Option::is_none) {
+        if ui.settings.with(|s| s.plugins.lyrics)
+            && (!ui.track_is_presented() || ui.lyrics.with(Option::is_none))
+        {
             previous.copied().unwrap_or(false)
         } else {
             synced.get()
@@ -149,10 +152,10 @@ pub(super) fn FullscreenStage(ui: Ui) -> impl IntoView {
     view! {
         <section class="fullscreen-stage" class:cover-only=move||!paired.get() aria-label="Fullscreen Now Playing">
             <div class="fullscreen-track">
-                {move||view!{<Cover url=ui.track.with(|t|t.artwork.clone()) large=true/>}}
+                {move||view!{<Cover url=ui.presented_track.with(|t|t.artwork.clone()) large=true eager=true/>}}
                 <div class="fullscreen-track-info">
-                    <h1>{move||ui.track.with(|t|if t.title.is_empty() {"Nothing playing".into()}else{t.title.clone()})}</h1>
-                    <p>{move||ui.track.with(|t|t.artist.clone())}</p>
+                    <h1>{move||ui.presented_track.with(|t|if t.title.is_empty() {"Nothing playing".into()}else{t.title.clone()})}</h1>
+                    <p>{move||ui.presented_track.with(|t|t.artist.clone())}</p>
                 </div>
             </div>
             <Show when=move||synced.get()><LyricsBlock ui/></Show>

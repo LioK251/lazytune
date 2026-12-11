@@ -81,6 +81,9 @@ pub(super) fn LyricsBlock(ui: Ui) -> impl IntoView {
     let list = NodeRef::<html::Div>::new();
     let follow = StoredValue::new(LyricFollow::default());
     let active = Memo::new(move |_| {
+        if !ui.track_is_presented() {
+            return None;
+        }
         ui.lyrics.with(|lyrics| {
             let lyrics = lyrics.as_ref()?;
             active_lyric(
@@ -160,6 +163,9 @@ pub(super) fn LyricsBlock(ui: Ui) -> impl IntoView {
                     }
                 }
             >{move||{
+                if !ui.track_is_presented() {
+                    return ().into_any();
+                }
                 let lyrics=ui.lyrics.get().unwrap_or_default();
                 if lyrics.lines.is_empty() {
                     if lyrics.plain.trim().is_empty() {
