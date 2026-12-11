@@ -1,9 +1,4 @@
-LazyTune 0.1.5 adds fullscreen Now Playing with synchronized lyrics and controls that fade when idle.
-
-- Enter fullscreen from the button beside the volume slider. Move the pointer or press a key to reveal the controls, and press Esc to return to your previous view.
-- In **Settings → Appearance**, the fullscreen button, album artwork backgrounds, colors from artwork, and glassy playback bar are enabled by default. Saved preferences are preserved.
-- The timed lyric panel lines up with the artwork. Fullscreen centers the cover and song details when synced lyrics are unavailable. Untimed lyrics remain readable in windowed Now Playing.
-- Like, Video, Mute, and Fullscreen use the same hover and focus styling as the other icon buttons.
+LazyTune 0.1.6 fixes Discord Rich Presence in the server member list. The compact status shows the current artist, and the profile card shows the track, artist, cover art, and playback progress.
 
 ### Installation
 
@@ -21,4 +16,4 @@ YouTube Music availability, account restrictions, and subscription rules still a
 
 ### Verification and known limitations
 
-Automated checks cover fullscreen controls, lyric layout and timing, artwork crossfades, and artist playback. Live lyric synchronization, native macOS window behavior, and Linux package upgrades require runtime checks.
+An automated check verifies the Discord activity payload. Live Discord rendering and native macOS and Linux behavior require runtime checks.

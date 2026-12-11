@@ -300,6 +300,61 @@ async fn submit(
     }
     Ok(())
 }
+fn discord_activity(p: &PlaybackSnapshot, unix: i64) -> activity::Activity<'_> {
+    let title: String = p.track.title.chars().take(120).collect();
+    let artist: String = p.track.artist.chars().take(120).collect();
+    let url = format!("https://music.youtube.com/watch?v={}", p.track.id);
+    let mut activity = activity::Activity::new()
+        .name("Music")
+        .activity_type(activity::ActivityType::Listening)
+        .status_display_type(activity::StatusDisplayType::State)
+        .details(if title.chars().count() < 2 {
+            "Music".into()
+        } else {
+            title
+        })
+        .state(if artist.chars().count() < 2 {
+            "YouTube Music".into()
+        } else {
+            artist
+        })
+        .timestamps(
+            activity::Timestamps::new()
+                .start(unix - p.position as i64)
+                .end(unix + (p.duration - p.position).max(0.0) as i64),
+        )
+        .buttons(vec![activity::Button::new("Listen", url)]);
+    if !p.track.artwork.is_empty() {
+        activity = activity.assets(activity::Assets::new().large_image(&p.track.artwork));
+    }
+    activity
+}
+
+#[cfg(test)]
+#[test]
+fn discord_status_uses_the_artist_and_keeps_the_profile_card() {
+    let playback = PlaybackSnapshot {
+        track: Track {
+            id: "dQw4w9WgXcQ".into(),
+            title: "Sample Track".into(),
+            artist: "Sample Artist".into(),
+            artwork: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg".into(),
+            ..Track::default()
+        },
+        position: 65.0,
+        duration: 144.0,
+        ..PlaybackSnapshot::default()
+    };
+    let presence = serde_json::to_value(discord_activity(&playback, 1000)).unwrap();
+    assert_eq!(presence["status_display_type"], 1);
+    assert_eq!(presence["type"], 2);
+    assert_eq!(presence["name"], "Music");
+    assert_eq!(presence["state"], playback.track.artist);
+    assert_eq!(presence["details"], playback.track.title);
+    assert_eq!(presence["assets"]["large_image"], playback.track.artwork);
+    assert_eq!(presence["timestamps"], json!({"start":935,"end":1079}));
+}
+
 pub async fn run(app: AppHandle) {
     let s = app.state::<AppState>();
     let outpath = s.directory.join("scrobbles.json");
@@ -387,33 +442,7 @@ pub async fn run(app: AppHandle) {
             );
             if connected && stamp != discord_key {
                 let result = if p.playing && !p.track.id.is_empty() && !p.ad {
-                    let title: String = p.track.title.chars().take(120).collect();
-                    let artist: String = p.track.artist.chars().take(120).collect();
-                    let url = format!("https://music.youtube.com/watch?v={}", p.track.id);
-                    let mut activity = activity::Activity::new()
-                        .name("Music")
-                        .activity_type(activity::ActivityType::Listening)
-                        .details(if title.chars().count() < 2 {
-                            "Music"
-                        } else {
-                            &title
-                        })
-                        .state(if artist.chars().count() < 2 {
-                            "YouTube Music"
-                        } else {
-                            &artist
-                        })
-                        .timestamps(
-                            activity::Timestamps::new()
-                                .start(unix - p.position as i64)
-                                .end(unix + (p.duration - p.position).max(0.0) as i64),
-                        )
-                        .buttons(vec![activity::Button::new("Listen", &url)]);
-                    if !p.track.artwork.is_empty() {
-                        activity =
-                            activity.assets(activity::Assets::new().large_image(&p.track.artwork));
-                    }
-                    discord.set_activity(activity)
+                    discord.set_activity(discord_activity(&p, unix))
                 } else {
                     discord.clear_activity()
                 };
